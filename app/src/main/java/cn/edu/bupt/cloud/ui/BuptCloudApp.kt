@@ -57,7 +57,7 @@ private val NAV_ITEMS = listOf(
     NavItem(MainTab.TODAY, "今日", AppIcons.Today),
     NavItem(MainTab.TIMETABLE, "课表", AppIcons.Timetable),
     NavItem(MainTab.UCLOUD, "云邮", AppIcons.Ucloud),
-    NavItem(MainTab.CAMPUS, "校园", AppIcons.Campus),
+    NavItem(MainTab.CAMPUS, "空教室", AppIcons.Campus),
     NavItem(MainTab.PLANNER, "日程", AppIcons.Planner)
 )
 

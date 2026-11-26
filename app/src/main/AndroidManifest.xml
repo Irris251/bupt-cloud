@@ -10,10 +10,6 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <queries>
-        <package android:name="com.newcapec.mobile.ncp" />
-    </queries>
-
     <application
         android:name=".BuptCloudApplication"
         android:allowBackup="false"

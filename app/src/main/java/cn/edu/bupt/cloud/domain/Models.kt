@@ -194,18 +194,6 @@ data class SignInLog(
     val message: String
 )
 
-data class WanxiaoDoor(
-    val id: String,
-    val name: String,
-    val location: String = "",
-    val method: String = "POST",
-    val url: String = "",
-    val headersJson: String = "{}",
-    val bodyTemplate: String = "",
-    val lastResult: String = "",
-    val lastUsedAt: Long = 0L
-)
-
 data class JwglCredentials(
     val username: String = "",
     val password: String = "",
@@ -223,14 +211,4 @@ data class UcloudSession(
     val roleId: String = "",
     val identity: String = "",
     val tokenAt: Long = 0L
-)
-
-data class WanxiaoSession(
-    val phone: String = "",
-    val deviceId: String = "",
-    val token: String = "",
-    val appKey: String = "",
-    val h5Url: String = "",
-    val schoolName: String = "",
-    val loggedInAt: Long = 0L
 )

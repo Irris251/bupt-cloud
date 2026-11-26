@@ -7,9 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import cn.edu.bupt.cloud.domain.JwglCredentials
 import cn.edu.bupt.cloud.domain.UcloudSession
-import cn.edu.bupt.cloud.domain.WanxiaoSession
 import java.security.KeyStore
-import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -138,50 +136,6 @@ class SecureVault(context: Context) {
             .remove("uc_role_id")
             .remove("uc_identity")
             .remove("uc_token_at")
-            .apply()
-    }
-
-    fun getOrCreateDefaultDeviceId(): String {
-        val saved = getSecret("wx_device_id")
-        if (saved.isNotBlank()) return saved
-        val generated = UUID.randomUUID().toString().replace("-", "").take(16)
-        putSecret("wx_device_id", generated)
-        return generated
-    }
-
-    fun loadWanxiao(): WanxiaoSession {
-        val dev = getOrCreateDefaultDeviceId()
-        return WanxiaoSession(
-            phone = getSecret("wx_phone"),
-            deviceId = dev,
-            token = getSecret("wx_token"),
-            appKey = getSecret("wx_app_key"),
-            h5Url = getSecret("wx_h5_url"),
-            schoolName = prefs.getString("wx_school", "").orEmpty(),
-            loggedInAt = prefs.getLong("wx_at", 0L)
-        )
-    }
-
-    fun saveWanxiao(s: WanxiaoSession) {
-        prefs.edit()
-            .putString("wx_phone", encrypt(s.phone))
-            .putString("wx_device_id", encrypt(s.deviceId))
-            .putString("wx_token", encrypt(s.token))
-            .putString("wx_app_key", encrypt(s.appKey))
-            .putString("wx_h5_url", encrypt(s.h5Url))
-            .putString("wx_school", s.schoolName)
-            .putLong("wx_at", s.loggedInAt)
-            .apply()
-    }
-
-    fun clearWanxiao() {
-        prefs.edit()
-            .remove("wx_phone")
-            .remove("wx_token")
-            .remove("wx_app_key")
-            .remove("wx_h5_url")
-            .remove("wx_school")
-            .remove("wx_at")
             .apply()
     }
 

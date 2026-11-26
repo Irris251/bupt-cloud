@@ -6,7 +6,6 @@ import cn.edu.bupt.cloud.domain.LocalTodo
 import cn.edu.bupt.cloud.domain.RepeatRule
 import cn.edu.bupt.cloud.domain.SubTask
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
-import cn.edu.bupt.cloud.domain.WanxiaoDoor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -19,7 +18,6 @@ object LocalBackup {
     fun exportToJson(
         todos: List<LocalTodo>,
         events: List<LocalEvent>,
-        doors: List<WanxiaoDoor>,
         timetable: TimetableSnapshot
     ): String {
         val root = JSONObject()
@@ -71,20 +69,6 @@ object LocalBackup {
         }
         root.put("events", eventArr)
 
-        val doorArr = JSONArray()
-        doors.forEach { d ->
-            doorArr.put(JSONObject().apply {
-                put("id", d.id)
-                put("name", d.name)
-                put("location", d.location)
-                put("method", d.method)
-                put("url", d.url)
-                put("headersJson", d.headersJson)
-                put("bodyTemplate", d.bodyTemplate)
-            })
-        }
-        root.put("doors", doorArr)
-
         root.put("timetable", JSONObject().apply {
             put("semesterId", timetable.semesterId)
             put("termStart", timetable.termStart?.toString().orEmpty())
@@ -118,7 +102,6 @@ object LocalBackup {
     data class ImportedData(
         val todos: List<LocalTodo>,
         val events: List<LocalEvent>,
-        val doors: List<WanxiaoDoor>,
         val timetable: TimetableSnapshot?
     )
 
@@ -180,21 +163,6 @@ object LocalBackup {
             )
         }
 
-        val doors = mutableListOf<WanxiaoDoor>()
-        val dArr = root.optJSONArray("doors") ?: JSONArray()
-        for (i in 0 until dArr.length()) {
-            val o = dArr.optJSONObject(i) ?: continue
-            doors += WanxiaoDoor(
-                id = o.optString("id"),
-                name = o.optString("name"),
-                location = o.optString("location"),
-                method = o.optString("method", "POST"),
-                url = o.optString("url"),
-                headersJson = o.optString("headersJson", "{}"),
-                bodyTemplate = o.optString("bodyTemplate")
-            )
-        }
-
         var timetable: TimetableSnapshot? = null
         val ttObj = root.optJSONObject("timetable")
         if (ttObj != null) {
@@ -238,6 +206,6 @@ object LocalBackup {
                 )
             }
         }
-        return ImportedData(todos, events, doors, timetable)
+        return ImportedData(todos, events, timetable)
     }
 }

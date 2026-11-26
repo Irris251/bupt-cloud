@@ -170,17 +170,6 @@ object AppIcons {
         }
     }
 
-    val LockOpen: ImageVector by lazy {
-        icon("LockOpen") {
-            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-                moveTo(5f, 11f); lineTo(19f, 11f); lineTo(19f, 20f); lineTo(5f, 20f); close()
-                moveTo(8f, 11f); lineTo(8f, 7f)
-                arcTo(4f, 4f, 0f, false, true, 15.5f, 5.2f)
-                moveTo(12f, 15f); lineTo(12f, 16.5f)
-            }
-        }
-    }
-
     val FlashOn: ImageVector by lazy {
         icon("FlashOn") {
             path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {

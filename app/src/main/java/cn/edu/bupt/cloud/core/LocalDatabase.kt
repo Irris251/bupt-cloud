@@ -13,7 +13,6 @@ import cn.edu.bupt.cloud.domain.SubTask
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
 import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudTodo
-import cn.edu.bupt.cloud.domain.WanxiaoDoor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -119,21 +118,6 @@ class LocalDatabase(context: Context) :
                 course_hint TEXT NOT NULL,
                 success INTEGER NOT NULL,
                 message TEXT NOT NULL
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE wanxiao_doors (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                location TEXT NOT NULL,
-                method TEXT NOT NULL,
-                url TEXT NOT NULL,
-                headers_json TEXT NOT NULL,
-                body_template TEXT NOT NULL,
-                last_result TEXT NOT NULL,
-                last_used_at INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -448,55 +432,13 @@ class LocalDatabase(context: Context) :
         writableDatabase.insertWithOnConflict("signin_logs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun loadDoors(): List<WanxiaoDoor> {
-        val out = mutableListOf<WanxiaoDoor>()
-        readableDatabase.rawQuery(
-            "SELECT id,name,location,method,url,headers_json,body_template,last_result,last_used_at FROM wanxiao_doors ORDER BY last_used_at DESC, name ASC",
-            null
-        ).use { c ->
-            while (c.moveToNext()) {
-                out += WanxiaoDoor(
-                    id = c.getString(0),
-                    name = c.getString(1),
-                    location = c.getString(2),
-                    method = c.getString(3),
-                    url = c.getString(4),
-                    headersJson = c.getString(5),
-                    bodyTemplate = c.getString(6),
-                    lastResult = c.getString(7),
-                    lastUsedAt = c.getLong(8)
-                )
-            }
-        }
-        return out
-    }
-
-    fun upsertDoor(door: WanxiaoDoor) {
-        val cv = ContentValues().apply {
-            put("id", door.id)
-            put("name", door.name)
-            put("location", door.location)
-            put("method", door.method)
-            put("url", door.url)
-            put("headers_json", door.headersJson)
-            put("body_template", door.bodyTemplate)
-            put("last_result", door.lastResult)
-            put("last_used_at", door.lastUsedAt)
-        }
-        writableDatabase.insertWithOnConflict("wanxiao_doors", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    fun deleteDoor(id: String) {
-        writableDatabase.delete("wanxiao_doors", "id = ?", arrayOf(id))
-    }
-
     fun clearAllTables() {
         val db = writableDatabase
         db.beginTransaction()
         try {
             listOf(
                 "kv_meta", "courses", "ucloud_todos", "ucloud_courses",
-                "local_todos", "local_events", "signin_logs", "wanxiao_doors"
+                "local_todos", "local_events", "signin_logs"
             ).forEach { db.delete(it, null, null) }
             db.setTransactionSuccessful()
         } finally {

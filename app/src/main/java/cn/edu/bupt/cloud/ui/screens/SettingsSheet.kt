@@ -33,7 +33,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.ui.AppUiState
-import cn.edu.bupt.cloud.ui.MainTab
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.HairlineCard
@@ -179,29 +178,7 @@ fun SettingsDialog(
                     }
                 }
 
-                // 3. Wanmei Campus v4 shortcut
-                HairlineCard(onClick = {
-                    onClose()
-                    vm.selectTab(MainTab.CAMPUS)
-                }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("完美校园 v4 钥匙串", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                            Text(
-                                if (state.wanxiaoSession.token.isNotBlank()) "已配置会话 (${state.wanxiaoSession.phone})" else "前往「校园 -> 完美校园钥匙串」登录或导入门禁",
-                                fontSize = 11.5.sp,
-                                color = p.ink3
-                            )
-                        }
-                        Icon(AppIcons.ChevronRight, contentDescription = null, tint = p.ink3, modifier = Modifier.size(16.dp))
-                    }
-                }
-
-                // 4. Local Backup & Privacy
+                // 3. Local Backup & Privacy
                 HairlineCard {
                     Text("本地数据与隐私", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                     Spacer(Modifier.height(4.dp))
@@ -295,7 +272,7 @@ fun SettingsDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = p.surface,
             title = { Text("清除全部本地数据", fontWeight = FontWeight.SemiBold, color = p.ink) },
-            text = { Text("将删除本地保存的所有密码、令牌、课表、待办、日程和门禁配置，确定继续？", fontSize = 13.sp, color = p.ink2) },
+            text = { Text("将删除本地保存的所有密码、令牌、课表、待办和日程数据，确定继续？", fontSize = 13.sp, color = p.ink2) },
             confirmButton = {
                 Button(onClick = {
                     confirmClear = false

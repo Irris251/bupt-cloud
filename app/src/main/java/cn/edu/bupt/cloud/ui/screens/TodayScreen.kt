@@ -151,12 +151,6 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
                     onClick = { vm.openLinkedEmptyClassrooms() },
                     modifier = Modifier.weight(1f)
                 )
-                QuickActionTile(
-                    icon = AppIcons.LockOpen,
-                    label = "钥匙串",
-                    onClick = { vm.selectTab(MainTab.CAMPUS) },
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
 

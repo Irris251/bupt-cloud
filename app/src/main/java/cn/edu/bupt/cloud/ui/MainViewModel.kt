@@ -25,16 +25,12 @@ import cn.edu.bupt.cloud.domain.UcloudAssignmentDetail
 import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudSession
 import cn.edu.bupt.cloud.domain.UcloudTodo
-import cn.edu.bupt.cloud.domain.WanxiaoDoor
-import cn.edu.bupt.cloud.domain.WanxiaoSession
 import cn.edu.bupt.cloud.network.CasLoginStepResult
 import cn.edu.bupt.cloud.network.JwglMobileClient
 import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.network.UcloudPendingCas
-import cn.edu.bupt.cloud.network.WanxiaoClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,13 +52,9 @@ data class AppUiState(
     // Auth / Sessions
     val jwglCreds: JwglCredentials = JwglCredentials(),
     val ucloudSession: UcloudSession = UcloudSession(),
-    val wanxiaoSession: WanxiaoSession = WanxiaoSession(),
     val pendingCas: UcloudPendingCas? = null,
     val pendingCasCaptchaBytes: ByteArray? = null,
     val casCaptchaError: String = "",
-    val pendingWanxiaoExchange: WanxiaoClient.SecretExchange? = null,
-    val wanxiaoSmsCooldownSec: Int = 0,
-    val wanxiaoFeedback: Pair<Boolean, String>? = null,
 
     // Timetable
     val timetable: TimetableSnapshot = TimetableSnapshot(),
@@ -92,11 +84,6 @@ data class AppUiState(
     val submittingWork: Boolean = false,
     val uploadProgressText: String = "",
 
-    // Wanxiao Keychain
-    val doors: List<WanxiaoDoor> = emptyList(),
-    val runningDoorId: String? = null,
-    val wanxiaoBusy: Boolean = false,
-
     // Local Todos & Events
     val localTodos: List<LocalTodo> = emptyList(),
     val localEvents: List<LocalEvent> = emptyList(),
@@ -114,7 +101,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     private var roomsJob: Job? = null
-    private var smsCooldownJob: Job? = null
 
     init {
         loadInitialData()
@@ -124,14 +110,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val jwgl = vault.loadJwgl()
             val ucloud = vault.loadUcloud()
-            val wanxiao = vault.loadWanxiao()
             val tt = db.loadTimetable()
             val ucTodos = db.loadUcloudTodos()
             val ucCourses = db.loadUcloudCourses()
             val localTodos = db.loadLocalTodos()
             val localEvents = db.loadLocalEvents()
             val logs = db.loadSignInLogs()
-            val doors = db.loadDoors()
 
             val curWeek = SchedulePlanner.calculateWeek(tt)
             val todayCourses = SchedulePlanner.coursesForDate(tt, LocalDate.now())
@@ -145,7 +129,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ready = true,
                     jwglCreds = jwgl,
                     ucloudSession = ucloud,
-                    wanxiaoSession = wanxiao,
                     timetable = tt,
                     selectedWeek = curWeek,
                     campusId = savedCampus,
@@ -154,8 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ucloudCourses = ucCourses,
                     localTodos = localTodos,
                     localEvents = localEvents,
-                    signInLogs = logs,
-                    doors = doors
+                    signInLogs = logs
                 )
             }
         }
@@ -622,196 +604,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ===================== Wanmei Campus v4 & Keychain =====================
-
-    fun clearWanxiaoFeedback() = _state.update { it.copy(wanxiaoFeedback = null) }
-
-    private fun startWanxiaoSmsCooldown(seconds: Int = 50) {
-        smsCooldownJob?.cancel()
-        smsCooldownJob = viewModelScope.launch {
-            for (rem in seconds downTo 1) {
-                _state.update { it.copy(wanxiaoSmsCooldownSec = rem) }
-                delay(1_000L)
-            }
-            _state.update { it.copy(wanxiaoSmsCooldownSec = 0) }
-        }
-    }
-
-    fun loginWanxiaoPassword(phone: String, password: String, deviceId: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(wanxiaoBusy = true, wanxiaoFeedback = null) }
-            try {
-                val sess = withContext(Dispatchers.IO) {
-                    val s = WanxiaoClient.loginWithPassword(
-                        phone, password, deviceId.ifBlank { vault.getOrCreateDefaultDeviceId() },
-                        existingH5Url = _state.value.wanxiaoSession.h5Url
-                    )
-                    vault.saveWanxiao(s)
-                    s
-                }
-                val msg = "完美校园 v4 已登录${if (sess.schoolName.isNotBlank()) "（${sess.schoolName}）" else ""}"
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        wanxiaoSession = sess,
-                        wanxiaoFeedback = true to msg,
-                        snackbarMessage = msg
-                    )
-                }
-            } catch (e: Throwable) {
-                val msg = e.message ?: "登录失败"
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        wanxiaoFeedback = false to msg,
-                        snackbarMessage = msg
-                    )
-                }
-            }
-        }
-    }
-
-    fun sendWanxiaoSms(phone: String, deviceId: String) {
-        if (_state.value.wanxiaoBusy || _state.value.wanxiaoSmsCooldownSec > 0) return
-        if (phone.trim().isEmpty()) {
-            _state.update {
-                it.copy(
-                    wanxiaoFeedback = false to "请先填写手机号",
-                    snackbarMessage = "请先填写手机号"
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(wanxiaoBusy = true, wanxiaoFeedback = null) }
-            try {
-                val ex = withContext(Dispatchers.IO) {
-                    WanxiaoClient.sendSmsCode(phone, deviceId.ifBlank { vault.getOrCreateDefaultDeviceId() })
-                }
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        pendingWanxiaoExchange = ex,
-                        wanxiaoFeedback = true to "短信验证码已发送，请查收",
-                        snackbarMessage = "短信验证码已发送"
-                    )
-                }
-                startWanxiaoSmsCooldown(50)
-            } catch (e: Throwable) {
-                val msg = e.message ?: "发送验证码失败"
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        wanxiaoFeedback = false to msg,
-                        snackbarMessage = msg
-                    )
-                }
-            }
-        }
-    }
-
-    fun loginWanxiaoSms(phone: String, smsCode: String, deviceId: String) {
-        val ex = _state.value.pendingWanxiaoExchange
-        if (ex == null) {
-            _state.update {
-                it.copy(
-                    wanxiaoFeedback = false to "请先点击发送短信验证码",
-                    snackbarMessage = "请先点击发送短信验证码"
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(wanxiaoBusy = true, wanxiaoFeedback = null) }
-            try {
-                val sess = withContext(Dispatchers.IO) {
-                    val s = WanxiaoClient.loginWithSms(
-                        phone, smsCode, deviceId.ifBlank { vault.getOrCreateDefaultDeviceId() }, ex,
-                        existingH5Url = _state.value.wanxiaoSession.h5Url
-                    )
-                    vault.saveWanxiao(s)
-                    s
-                }
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        pendingWanxiaoExchange = null,
-                        wanxiaoSession = sess,
-                        wanxiaoFeedback = true to "完美校园 v4 已登录",
-                        snackbarMessage = "完美校园 v4 已登录"
-                    )
-                }
-            } catch (e: Throwable) {
-                val msg = e.message ?: "短信登录失败"
-                _state.update {
-                    it.copy(
-                        wanxiaoBusy = false,
-                        wanxiaoFeedback = false to msg,
-                        snackbarMessage = msg
-                    )
-                }
-            }
-        }
-    }
-
-    fun updateWanxiaoManualSession(token: String, deviceId: String, h5Url: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cur = _state.value.wanxiaoSession
-            val next = cur.copy(
-                token = token.trim(),
-                deviceId = deviceId.trim().ifBlank { cur.deviceId },
-                h5Url = h5Url.trim(),
-                schoolName = if (token.isNotBlank()) WanxiaoClient.fetchSchoolName(token.trim()) else cur.schoolName
-            )
-            vault.saveWanxiao(next)
-            _state.update { it.copy(wanxiaoSession = next, snackbarMessage = "完美校园配置已保存") }
-        }
-    }
-
-    fun saveDoor(door: WanxiaoDoor) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.upsertDoor(door)
-            val list = db.loadDoors()
-            _state.update { it.copy(doors = list, snackbarMessage = "已保存门禁「${door.name}」") }
-        }
-    }
-
-    fun deleteDoor(doorId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.deleteDoor(doorId)
-            val list = db.loadDoors()
-            _state.update { it.copy(doors = list) }
-        }
-    }
-
-    fun executeDoor(door: WanxiaoDoor) {
-        viewModelScope.launch {
-            _state.update { it.copy(runningDoorId = door.id) }
-            try {
-                val (res, updatedList) = withContext(Dispatchers.IO) {
-                    val out = WanxiaoClient.executeDoorUnlock(door, _state.value.wanxiaoSession)
-                    val updatedDoor = door.copy(
-                        lastResult = if (out.success) "成功：${out.message}" else "失败(${out.httpCode})：${out.message}",
-                        lastUsedAt = System.currentTimeMillis()
-                    )
-                    db.upsertDoor(updatedDoor)
-                    out to db.loadDoors()
-                }
-                _state.update {
-                    it.copy(
-                        runningDoorId = null,
-                        doors = updatedList,
-                        snackbarMessage = if (res.success) "开门指令已响应：${res.message}" else "开门失败：${res.message}"
-                    )
-                }
-            } catch (e: Throwable) {
-                _state.update {
-                    it.copy(runningDoorId = null, snackbarMessage = e.message ?: "开门请求出错")
-                }
-            }
-        }
-    }
-
     // ===================== Local Todos & Events =====================
 
     fun saveLocalTodo(todo: LocalTodo) {
@@ -861,7 +653,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val st = _state.value
-                val json = LocalBackup.exportToJson(st.localTodos, st.localEvents, st.doors, st.timetable)
+                val json = LocalBackup.exportToJson(st.localTodos, st.localEvents, st.timetable)
                 ctx.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
                 } ?: throw IllegalStateException("无法写入目标文件")
@@ -880,7 +672,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val imported = LocalBackup.importFromJson(raw)
                 imported.todos.forEach { db.upsertLocalTodo(it) }
                 imported.events.forEach { db.upsertLocalEvent(it) }
-                imported.doors.forEach { db.upsertDoor(it) }
                 imported.timetable?.let { db.saveTimetable(it) }
                 loadInitialData()
                 toast("已恢复 ${imported.todos.size} 条待办、${imported.events.size} 条日程")
