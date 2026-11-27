@@ -110,7 +110,7 @@ fun SettingsDialog(
             ) {
                 // 1. JWGL Mobile Credentials
                 HairlineCard {
-                    Text("教务系统（课表 · 空教室）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Text("教务系统（用于查看课表与空教室）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                     Text("使用教务管理密码（jwglweixin.bupt.edu.cn），非统一认证密码", fontSize = 11.5.sp, color = p.ink3)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
@@ -145,7 +145,7 @@ fun SettingsDialog(
 
                 // 2. CAS / UCloud Credentials
                 HairlineCard {
-                    Text("统一身份认证（云邮作业 · 课堂签到）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Text("统一身份认证（用于云邮作业与课堂签到）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                     Text("连接 auth.bupt.edu.cn，支持作业查看提交与扫码签到", fontSize = 11.5.sp, color = p.ink3)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(

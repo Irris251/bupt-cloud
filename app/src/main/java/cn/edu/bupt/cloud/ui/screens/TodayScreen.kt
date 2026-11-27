@@ -231,8 +231,8 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
             }
         }
 
-        // Today's courses list
-        if (todayCourses.isNotEmpty()) {
+        // Today's courses list (hidden once all courses today have ended)
+        if (todayCourses.isNotEmpty() && (highlight.ongoing != null || highlight.next != null)) {
             item {
                 SectionHeading(
                     title = "今日课表",

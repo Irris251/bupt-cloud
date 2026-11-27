@@ -155,13 +155,13 @@ fun BuptCloudApp(vm: MainViewModel = viewModel()) {
 
         AnimatedVisibility(
             visible = state.loadingDetail || state.activeDetail != null,
-            enter = slideInVertically(
+            enter = slideInHorizontally(
                 animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
-                initialOffsetY = { it / 8 }
+                initialOffsetX = { it / 6 }
             ) + fadeIn(tween(200)),
-            exit = slideOutVertically(
+            exit = slideOutHorizontally(
                 animationSpec = tween(180),
-                targetOffsetY = { it / 8 }
+                targetOffsetX = { it / 6 }
             ) + fadeOut(tween(160))
         ) {
             AssignmentDetailDialog(
