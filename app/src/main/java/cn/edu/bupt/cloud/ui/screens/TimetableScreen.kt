@@ -1,8 +1,11 @@
 package cn.edu.bupt.cloud.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -27,8 +30,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.domain.CourseSlot
@@ -41,8 +52,11 @@ import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 import cn.edu.bupt.cloud.ui.theme.courseBlockColors
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.hypot
 
 private val DAY_HEADERS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val SLOT_HEIGHT = 54.dp
@@ -51,6 +65,7 @@ private val TIME_COL_WIDTH = 28.dp
 @Composable
 fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
+    val view = LocalView.current
     val currentWeek = remember(state.timetable) { SchedulePlanner.calculateWeek(state.timetable) }
     val maxWeek = remember(state.timetable) { maxOf(state.timetable.maxWeek, 25) }
     val today = remember { LocalDate.now() }
@@ -61,6 +76,15 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
         pageCount = { maxWeek }
     )
     val latestSelectedWeek by rememberUpdatedState(state.selectedWeek)
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+    }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
@@ -198,154 +222,217 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
                 )
             }
         } else {
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = 1,
+            // Directional axis-lock: lock horizontal vs vertical early to stop diagonal swipe misfires.
+            val lockedAxisRef = remember { intArrayOf(0) } // 0=undecided, 1=horizontal, 2=vertical
+            var verticalScrollEnabled by remember { mutableStateOf(true) }
+            var pagerScrollEnabled by remember { mutableStateOf(true) }
+
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) { page ->
-                val targetWeek = page + 1
-                val weekDates = remember(state.timetable, targetWeek) {
-                    SchedulePlanner.weekDates(state.timetable, targetWeek)
-                }
-                val weekCourses = remember(state.timetable, targetWeek) {
-                    SchedulePlanner.coursesForWeek(state.timetable, targetWeek)
-                }
-                val vScroll = rememberScrollState()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            lockedAxisRef[0] = 0
+                            verticalScrollEnabled = true
+                            pagerScrollEnabled = true
+                            val startPos = down.position
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val active = event.changes.firstOrNull { it.pressed } ?: break
+                                    if (lockedAxisRef[0] == 0) {
+                                        val dx = active.position.x - startPos.x
+                                        val dy = active.position.y - startPos.y
+                                        if (hypot(dx, dy) >= 8f) {
+                                            if (abs(dx) * 1.15f >= abs(dy)) {
+                                                lockedAxisRef[0] = 1
+                                                verticalScrollEnabled = false
+                                            } else {
+                                                lockedAxisRef[0] = 2
+                                                pagerScrollEnabled = false
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                lockedAxisRef[0] = 0
+                                verticalScrollEnabled = true
+                                pagerScrollEnabled = true
+                            }
+                        }
+                    }
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    userScrollEnabled = pagerScrollEnabled,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val targetWeek = page + 1
+                    val weekDates = remember(state.timetable, targetWeek) {
+                        SchedulePlanner.weekDates(state.timetable, targetWeek)
+                    }
+                    val weekCourses = remember(state.timetable, targetWeek) {
+                        SchedulePlanner.coursesForWeek(state.timetable, targetWeek)
+                    }
+                    val vScroll = rememberScrollState()
+                    val blockVerticalWhenHorizontal = remember(pagerState) {
+                        object : NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                return if (lockedAxisRef[0] == 1 || pagerState.isScrollInProgress) {
+                                    Offset(0f, available.y)
+                                } else Offset.Zero
+                            }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Day header row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(Modifier.width(TIME_COL_WIDTH))
-                        weekDates.forEachIndexed { idx, date ->
-                            val isToday = date == today
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isToday) p.accentSoft else p.bg)
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = DAY_HEADERS[idx],
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isToday) p.accent else p.ink2
-                                )
-                                Text(
-                                    text = date.format(DateTimeFormatter.ofPattern("M/d")),
-                                    fontSize = 10.sp,
-                                    color = if (isToday) p.accent else p.ink3,
-                                    style = TabularStyle
-                                )
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                return if (lockedAxisRef[0] == 1 || pagerState.isScrollInProgress) {
+                                    Velocity(0f, available.y)
+                                } else Velocity.Zero
                             }
                         }
                     }
 
-                    // Scrollable 14-period grid
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(vScroll)
-                    ) {
-                        val totalHeight = SLOT_HEIGHT * 14
-                        val dayColWidth = (maxWidth - TIME_COL_WIDTH) / 7f
-
-                        Box(modifier = Modifier.fillMaxWidth().height(totalHeight)) {
-                            // Subtle grid lines & period labels
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                SchedulePlanner.PERIOD_TIMES.forEach { pt ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(SLOT_HEIGHT),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .width(TIME_COL_WIDTH)
-                                                .padding(top = 4.dp, end = 3.dp),
-                                            horizontalAlignment = Alignment.End
-                                        ) {
-                                            Text(
-                                                text = pt.period.toString(),
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = p.ink2,
-                                                style = TabularStyle
-                                            )
-                                            Text(
-                                                text = pt.start,
-                                                fontSize = 8.sp,
-                                                color = p.ink3,
-                                                style = TabularStyle
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .border(0.5.dp, p.border.copy(alpha = 0.45f))
-                                        )
-                                    }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Day header row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.width(TIME_COL_WIDTH))
+                            weekDates.forEachIndexed { idx, date ->
+                                val isToday = date == today
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isToday) p.accentSoft else p.bg)
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = DAY_HEADERS[idx],
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isToday) p.accent else p.ink2
+                                    )
+                                    Text(
+                                        text = date.format(DateTimeFormatter.ofPattern("M/d")),
+                                        fontSize = 10.sp,
+                                        color = if (isToday) p.accent else p.ink3,
+                                        style = TabularStyle
+                                    )
                                 }
                             }
+                        }
 
-                            // Tight top-aligned MIUIX course blocks with full compact room code
-                            weekCourses.forEach { course ->
-                                val dayIdx = (course.weekday - 1).coerceIn(0, 6)
-                                val s = course.sectionStart.coerceIn(1, 14)
-                                val span = (course.sectionEnd - s + 1).coerceAtLeast(1)
-                                val (bgCol, fgCol) = courseBlockColors(course.name, p.isDark)
+                        // Scrollable 14-period grid
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .nestedScroll(blockVerticalWhenHorizontal)
+                        ) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(vScroll, enabled = verticalScrollEnabled)
+                            ) {
+                                val totalHeight = SLOT_HEIGHT * 14
+                                val dayColWidth = (maxWidth - TIME_COL_WIDTH) / 7f
 
-                                Box(
-                                    modifier = Modifier
-                                        .offset(
-                                            x = TIME_COL_WIDTH + dayColWidth * dayIdx + 1.5.dp,
-                                            y = SLOT_HEIGHT * (s - 1) + 1.5.dp
-                                        )
-                                        .width(dayColWidth - 3.dp)
-                                        .height(SLOT_HEIGHT * span - 3.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(bgCol)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) { inspectedCourse = course }
-                                        .padding(horizontal = 4.dp, vertical = 5.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Text(
-                                            text = course.name,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = fgCol,
-                                            maxLines = if (span >= 2) 4 else 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val loc = course.gridLocationDisplay
-                                        if (loc.isNotBlank()) {
-                                            Text(
-                                                text = loc,
-                                                fontSize = 9.5.sp,
-                                                lineHeight = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = fgCol.copy(alpha = 0.86f),
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                Box(modifier = Modifier.fillMaxWidth().height(totalHeight)) {
+                                    // Subtle grid lines & period labels
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        SchedulePlanner.PERIOD_TIMES.forEach { pt ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(SLOT_HEIGHT),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(TIME_COL_WIDTH)
+                                                        .padding(top = 4.dp, end = 3.dp),
+                                                    horizontalAlignment = Alignment.End
+                                                ) {
+                                                    Text(
+                                                        text = pt.period.toString(),
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = p.ink2,
+                                                        style = TabularStyle
+                                                    )
+                                                    Text(
+                                                        text = pt.start,
+                                                        fontSize = 8.sp,
+                                                        color = p.ink3,
+                                                        style = TabularStyle
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
+                                                        .border(0.5.dp, p.border.copy(alpha = 0.45f))
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Tight top-aligned MIUIX course blocks with full compact room code
+                                    weekCourses.forEach { course ->
+                                        val dayIdx = (course.weekday - 1).coerceIn(0, 6)
+                                        val s = course.sectionStart.coerceIn(1, 14)
+                                        val span = (course.sectionEnd - s + 1).coerceAtLeast(1)
+                                        val (bgCol, fgCol) = courseBlockColors(course.name, p.isDark)
+
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(
+                                                    x = TIME_COL_WIDTH + dayColWidth * dayIdx + 1.5.dp,
+                                                    y = SLOT_HEIGHT * (s - 1) + 1.5.dp
+                                                )
+                                                .width(dayColWidth - 3.dp)
+                                                .height(SLOT_HEIGHT * span - 3.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(bgCol)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) { inspectedCourse = course }
+                                                .padding(horizontal = 4.dp, vertical = 5.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize(),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = course.name,
+                                                    fontSize = 10.5.sp,
+                                                    lineHeight = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = fgCol,
+                                                    maxLines = if (span >= 2) 4 else 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val loc = course.gridLocationDisplay
+                                                if (loc.isNotBlank()) {
+                                                    Text(
+                                                        text = loc,
+                                                        fontSize = 9.5.sp,
+                                                        lineHeight = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = fgCol.copy(alpha = 0.86f),
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
