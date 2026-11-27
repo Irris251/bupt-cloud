@@ -8,7 +8,7 @@
 
 **只是想做一个用着顺手，界面极简，功能刚刚够用的软件。** *FK企微*
 
-<p align="center"><img src="./docs/Screenshot_2026-11-27-15-19-08-14_560a9f65f78df3..jpg" alt="效果演示" width="600"</p> />
+<p align="center"><img src="./docs/Screenshot_2026-11-27-15-19-08-14_560a9f65f78df3..jpg" alt="效果演示" width="15%"</p> />
 
 ---
 
