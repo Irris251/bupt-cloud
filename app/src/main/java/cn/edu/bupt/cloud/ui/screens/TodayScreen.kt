@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +41,7 @@ import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.HairlineCard
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.SectionHeading
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
@@ -50,6 +53,8 @@ private val WEEKDAY_CN = listOf("", "周一", "周二", "周三", "周四", "周
 @Composable
 fun TodayScreen(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val today = remember { LocalDate.now() }
     val todayStr = remember { today.toString() }
     val dateLabel = remember {
@@ -125,7 +130,10 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
                         .clickable(
                             interactionSource = settingsInteraction,
                             indication = null
-                        ) { vm.setShowSettings(true) },
+                        ) {
+                            Haptics.medium(context, view)
+                            vm.setShowSettings(true)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(AppIcons.Settings, contentDescription = "设置", tint = p.ink, modifier = Modifier.size(20.dp))
@@ -369,6 +377,8 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -387,7 +397,10 @@ private fun QuickActionTile(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    Haptics.medium(context, view)
+                    onClick()
+                }
             )
             .padding(horizontal = 10.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.Center,
@@ -451,6 +464,8 @@ fun LocalTodoRow(
     onClick: (() -> Unit)? = null
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val circleBg by animateColorAsState(
         targetValue = if (done) p.accent else p.surface,
         label = "todoBg"
@@ -473,7 +488,10 @@ fun LocalTodoRow(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onToggle
+                        onClick = {
+                            Haptics.medium(context, view)
+                            onToggle()
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {

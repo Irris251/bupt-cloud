@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +58,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 import com.google.zxing.BinaryBitmap
@@ -81,6 +83,7 @@ fun QrScannerScreen(
 ) {
     val p = LocalCloudPalette.current
     val ctx = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     BackHandler { onClose() }
@@ -119,6 +122,11 @@ fun QrScannerScreen(
         if (cam.cameraInfo.hasFlashUnit()) {
             cam.cameraControl.enableTorch(torchOn)
         }
+    }
+
+    LaunchedEffect(state.lastSignInStatus) {
+        val status = state.lastSignInStatus ?: return@LaunchedEffect
+        if (status.first) Haptics.confirm(ctx, view) else Haptics.reject(ctx, view)
     }
 
     Box(
@@ -285,7 +293,10 @@ fun QrScannerScreen(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { torchOn = !torchOn },
+                            ) {
+                                Haptics.light(ctx, view)
+                                torchOn = !torchOn
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

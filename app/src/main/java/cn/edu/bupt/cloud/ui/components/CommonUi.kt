@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +84,8 @@ fun SegmentedTabs(
     modifier: Modifier = Modifier
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val outerShape = RoundedCornerShape(12.dp)
     val thumbShape = RoundedCornerShape(9.5.dp)
 
@@ -126,7 +130,10 @@ fun SegmentedTabs(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { onSelect(idx) },
+                        ) {
+                            if (!selected) Haptics.light(context, view)
+                            onSelect(idx)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -154,6 +161,8 @@ fun FilterChip(
     modifier: Modifier = Modifier
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val shape = RoundedCornerShape(10.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -181,7 +190,10 @@ fun FilterChip(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    Haptics.light(context, view)
+                    onClick()
+                }
             )
             .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center

@@ -238,4 +238,14 @@ object AppIcons {
             }
         }
     }
+
+    val Search: ImageVector by lazy {
+        icon("Search") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(11f, 4.5f)
+                arcTo(6.5f, 6.5f, 0f, true, true, 10.99f, 4.5f)
+                moveTo(16f, 16f); lineTo(20f, 20f)
+            }
+        }
+    }
 }

@@ -15,6 +15,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.Executors
 
 sealed class CasLoginStepResult {
     data class Success(val session: UcloudSession) : CasLoginStepResult()
@@ -413,6 +414,64 @@ object UcloudClient {
             )
         }
         val sorted = out.sortedWith(compareBy({ it.isSubmitted }, { it.endTime.isBlank() }, { it.endTime }))
+        return session to sorted
+    }
+
+    fun fetchSubmittedHomeworks(
+        inSession: UcloudSession,
+        courses: List<UcloudCourse>
+    ): Pair<UcloudSession, List<UcloudTodo>> {
+        val session = ensureSession(inSession)
+        if (courses.isEmpty()) return session to emptyList()
+        val uid = session.userInfoId.ifEmpty { session.userId }
+        val pool = Executors.newFixedThreadPool(minOf(6, courses.size.coerceAtLeast(1)))
+        val collected = try {
+            val futures = courses.map { course ->
+                pool.submit<List<UcloudTodo>> {
+                    try {
+                        val body = JSONObject().apply {
+                            put("siteId", course.siteId)
+                            put("userId", uid)
+                            put("keyword", "")
+                            put("current", 1)
+                            put("size", 100)
+                        }.toString()
+                        val payload = callApi(session, "POST", "/ykt-site/work/student/list", body, onRefresh = {})
+                        val recs = payload.optJSONObject("data")?.optJSONArray("records") ?: JSONArray()
+                        val list = mutableListOf<UcloudTodo>()
+                        for (i in 0 until recs.length()) {
+                            val r = recs.optJSONObject(i) ?: continue
+                            val aid = clean(r.optString("id")).ifEmpty { clean(r.optString("assignmentId")) }
+                            if (aid.isEmpty()) continue
+                            val submitTime = clean(r.optString("submitTime"))
+                            val status = r.optInt("assignmentStatus", 99)
+                            val submitted = submitTime.isNotEmpty() || status == 0 || status == 1
+                            if (!submitted) continue
+                            list += UcloudTodo(
+                                activityId = aid,
+                                title = clean(r.optString("assignmentTitle"), "未命名作业"),
+                                siteId = course.siteId,
+                                siteName = course.siteName,
+                                endTime = clean(r.optString("assignmentEndTime")),
+                                beginTime = clean(r.optString("assignmentBeginTime")),
+                                type = 3,
+                                status = status,
+                                isSubmitted = true
+                            )
+                        }
+                        list
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+            }
+            futures.flatMap { it.get() }
+        } finally {
+            pool.shutdown()
+        }
+        val sorted = collected
+            .distinctBy { it.activityId }
+            .sortedWith(compareBy<UcloudTodo> { it.endTime.isBlank() }.thenByDescending { it.endTime })
         return session to sorted
     }
 

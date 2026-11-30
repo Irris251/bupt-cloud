@@ -42,6 +42,11 @@ import java.util.UUID
 
 enum class MainTab { TODAY, TIMETABLE, UCLOUD, CAMPUS, PLANNER }
 
+sealed class PlannerEditorTarget {
+    data class Todo(val initial: LocalTodo?, val defaultDate: String) : PlannerEditorTarget()
+    data class Event(val initial: LocalEvent?, val defaultDate: String) : PlannerEditorTarget()
+}
+
 data class AppUiState(
     val ready: Boolean = false,
     val tab: MainTab = MainTab.TODAY,
@@ -74,11 +79,10 @@ data class AppUiState(
 
     // UCloud
     val ucloudTodos: List<UcloudTodo> = emptyList(),
+    val ucloudSubmittedTodos: List<UcloudTodo> = emptyList(),
     val ucloudCourses: List<UcloudCourse> = emptyList(),
-    val selectedCourseWorks: List<UcloudTodo> = emptyList(),
-    val selectedCourseForWorks: UcloudCourse? = null,
     val syncingUcloud: Boolean = false,
-    val loadingCourseWorks: Boolean = false,
+    val loadingSubmittedTodos: Boolean = false,
     val activeDetail: UcloudAssignmentDetail? = null,
     val loadingDetail: Boolean = false,
     val submittingWork: Boolean = false,
@@ -87,6 +91,7 @@ data class AppUiState(
     // Local Todos & Events
     val localTodos: List<LocalTodo> = emptyList(),
     val localEvents: List<LocalEvent> = emptyList(),
+    val plannerEditor: PlannerEditorTarget? = null,
     val signInLogs: List<SignInLog> = emptyList(),
     val signInBusy: Boolean = false,
     val lastSignInStatus: Pair<Boolean, String>? = null
@@ -111,7 +116,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val jwgl = vault.loadJwgl()
             val ucloud = vault.loadUcloud()
             val tt = db.loadTimetable()
-            val ucTodos = db.loadUcloudTodos()
+            val allUcTodos = db.loadUcloudTodos()
+            val ucUndone = allUcTodos
+                .filter { !it.isSubmitted }
+                .sortedWith(compareBy({ it.endTime.isBlank() }, { it.endTime }))
+            val ucSubmitted = allUcTodos
+                .filter { it.isSubmitted }
+                .sortedWith(compareBy<UcloudTodo> { it.endTime.isBlank() }.thenByDescending { it.endTime })
             val ucCourses = db.loadUcloudCourses()
             val localTodos = db.loadLocalTodos()
             val localEvents = db.loadLocalEvents()
@@ -133,7 +144,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     selectedWeek = curWeek,
                     campusId = savedCampus,
                     freeGapsToday = gaps,
-                    ucloudTodos = ucTodos,
+                    ucloudTodos = ucUndone,
+                    ucloudSubmittedTodos = ucSubmitted,
                     ucloudCourses = ucCourses,
                     localTodos = localTodos,
                     localEvents = localEvents,
@@ -373,7 +385,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val (s2, todos, courses) = withContext(Dispatchers.IO) {
                 val res = UcloudClient.fetchUndoneAndCourses(session)
                 vault.saveUcloud(res.first)
-                db.saveUcloudTodos(res.second)
+                db.saveUcloudTodos(res.second + _state.value.ucloudSubmittedTodos)
                 db.saveUcloudCourses(res.third)
                 res
             }
@@ -383,14 +395,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ucloudSession = s2,
                     ucloudTodos = todos,
                     ucloudCourses = courses,
+                    loadingSubmittedTodos = courses.isNotEmpty(),
                     snackbarMessage = "云邮已登录，待办 ${todos.size} 项"
                 )
+            }
+            if (courses.isNotEmpty()) {
+                refreshSubmittedTodosAsync(s2, courses, todos)
             }
         } catch (e: Throwable) {
             withContext(Dispatchers.IO) { vault.saveUcloud(session) }
             _state.update {
                 it.copy(
                     syncingUcloud = false,
+                    loadingSubmittedTodos = false,
                     ucloudSession = session,
                     snackbarMessage = "登录成功，但待办拉取失败：${e.message}"
                 )
@@ -410,7 +427,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val (s2, todos, courses) = withContext(Dispatchers.IO) {
                     val res = UcloudClient.fetchUndoneAndCourses(s)
                     vault.saveUcloud(res.first)
-                    db.saveUcloudTodos(res.second)
+                    db.saveUcloudTodos(res.second + _state.value.ucloudSubmittedTodos)
                     db.saveUcloudCourses(res.third)
                     res
                 }
@@ -420,35 +437,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ucloudSession = s2,
                         ucloudTodos = todos,
                         ucloudCourses = courses,
+                        loadingSubmittedTodos = courses.isNotEmpty(),
                         snackbarMessage = "云邮已同步（${todos.size} 项未完成）"
                     )
                 }
+                if (courses.isNotEmpty()) {
+                    refreshSubmittedTodosAsync(s2, courses, todos)
+                }
             } catch (e: Throwable) {
                 _state.update {
-                    it.copy(syncingUcloud = false, snackbarMessage = e.message ?: "云邮同步失败")
+                    it.copy(syncingUcloud = false, loadingSubmittedTodos = false, snackbarMessage = e.message ?: "云邮同步失败")
                 }
             }
         }
     }
 
-    fun selectCourseForWorks(course: UcloudCourse?) {
-        _state.update { it.copy(selectedCourseForWorks = course, selectedCourseWorks = emptyList()) }
-        if (course == null) return
+    private fun refreshSubmittedTodosAsync(
+        session: UcloudSession,
+        courses: List<UcloudCourse>,
+        undoneTodos: List<UcloudTodo>
+    ) {
         viewModelScope.launch {
-            _state.update { it.copy(loadingCourseWorks = true) }
             try {
-                val (s2, list) = withContext(Dispatchers.IO) {
-                    val res = UcloudClient.fetchCourseHomeworks(_state.value.ucloudSession, course)
+                val (s3, submitted) = withContext(Dispatchers.IO) {
+                    val res = UcloudClient.fetchSubmittedHomeworks(session, courses)
                     vault.saveUcloud(res.first)
+                    db.saveUcloudTodos(undoneTodos + res.second)
                     res
                 }
                 _state.update {
-                    it.copy(loadingCourseWorks = false, ucloudSession = s2, selectedCourseWorks = list)
+                    it.copy(
+                        ucloudSession = s3,
+                        ucloudSubmittedTodos = submitted,
+                        loadingSubmittedTodos = false
+                    )
                 }
-            } catch (e: Throwable) {
-                _state.update {
-                    it.copy(loadingCourseWorks = false, snackbarMessage = e.message ?: "课程作业获取失败")
-                }
+            } catch (_: Throwable) {
+                _state.update { it.copy(loadingSubmittedTodos = false) }
             }
         }
     }
@@ -605,6 +630,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ===================== Local Todos & Events =====================
+
+    fun openTodoEditor(initial: LocalTodo?, defaultDate: String) {
+        _state.update { it.copy(plannerEditor = PlannerEditorTarget.Todo(initial, defaultDate)) }
+    }
+
+    fun openEventEditor(initial: LocalEvent?, defaultDate: String) {
+        _state.update { it.copy(plannerEditor = PlannerEditorTarget.Event(initial, defaultDate)) }
+    }
+
+    fun closePlannerEditor() {
+        _state.update { it.copy(plannerEditor = null) }
+    }
 
     fun saveLocalTodo(todo: LocalTodo) {
         viewModelScope.launch(Dispatchers.IO) {

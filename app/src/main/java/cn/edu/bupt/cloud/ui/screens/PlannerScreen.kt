@@ -3,7 +3,7 @@ package cn.edu.bupt.cloud.ui.screens
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
-import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -45,8 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cn.edu.bupt.cloud.domain.CampusCalendar
 import cn.edu.bupt.cloud.domain.LocalEvent
 import cn.edu.bupt.cloud.domain.LocalTodo
@@ -59,6 +57,7 @@ import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.SectionHeading
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
@@ -90,12 +89,9 @@ private val WEEKDAY_CN = listOf("", "周一", "周二", "周三", "周四", "周
 @Composable
 fun PlannerScreen(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
     var subTab by remember { mutableIntStateOf(0) } // 0=待办, 1=日程月历
-    var editingTodo by remember { mutableStateOf<LocalTodo?>(null) }
-    var showNewTodo by remember { mutableStateOf(false) }
-    var editingEvent by remember { mutableStateOf<LocalEvent?>(null) }
-    var showNewEvent by remember { mutableStateOf(false) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
 
     Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -117,14 +113,14 @@ fun PlannerScreen(state: AppUiState, vm: MainViewModel) {
                 TodoListPanel(
                     state = state,
                     vm = vm,
-                    onEdit = { editingTodo = it }
+                    onEdit = { vm.openTodoEditor(it, selectedDate.toString()) }
                 )
             } else {
                 CalendarEventsPanel(
                     state = state,
                     selectedDate = selectedDate,
                     onSelectDate = { selectedDate = it },
-                    onEditEvent = { editingEvent = it },
+                    onEditEvent = { vm.openEventEditor(it, selectedDate.toString()) },
                     onToggleTodo = { vm.toggleLocalTodo(it, selectedDate) }
                 )
             }
@@ -153,57 +149,17 @@ fun PlannerScreen(state: AppUiState, vm: MainViewModel) {
                     interactionSource = fabInteraction,
                     indication = null
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (subTab == 0) showNewTodo = true else showNewEvent = true
+                    Haptics.medium(context, view)
+                    if (subTab == 0) {
+                        vm.openTodoEditor(null, selectedDate.toString())
+                    } else {
+                        vm.openEventEditor(null, selectedDate.toString())
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
             Icon(AppIcons.Plus, contentDescription = "新建", tint = Color.White, modifier = Modifier.size(23.dp))
         }
-    }
-
-    if (showNewTodo || editingTodo != null) {
-        TodoEditorDialog(
-            initial = editingTodo,
-            defaultDate = selectedDate.toString(),
-            onSave = { todo ->
-                vm.saveLocalTodo(todo)
-                showNewTodo = false
-                editingTodo = null
-            },
-            onDelete = editingTodo?.let { t ->
-                {
-                    vm.deleteLocalTodo(t.id)
-                    editingTodo = null
-                }
-            },
-            onDismiss = {
-                showNewTodo = false
-                editingTodo = null
-            }
-        )
-    }
-
-    if (showNewEvent || editingEvent != null) {
-        EventEditorDialog(
-            initial = editingEvent,
-            defaultDate = selectedDate.toString(),
-            onSave = { ev ->
-                vm.saveLocalEvent(ev)
-                showNewEvent = false
-                editingEvent = null
-            },
-            onDelete = editingEvent?.let { e ->
-                {
-                    vm.deleteLocalEvent(e.id)
-                    editingEvent = null
-                }
-            },
-            onDismiss = {
-                showNewEvent = false
-                editingEvent = null
-            }
-        )
     }
 }
 
@@ -272,6 +228,8 @@ private fun ColumnScope.CalendarEventsPanel(
     onToggleTodo: (LocalTodo) -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     var month by remember(selectedDate) { mutableStateOf(YearMonth.from(selectedDate)) }
     val today = remember { LocalDate.now() }
     val eventColors = if (p.isDark) EVENT_ACCENT_DARK else EVENT_ACCENT_LIGHT
@@ -296,7 +254,10 @@ private fun ColumnScope.CalendarEventsPanel(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { month = month.minusMonths(1) },
+                    ) {
+                        Haptics.light(context, view)
+                        month = month.minusMonths(1)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -319,7 +280,10 @@ private fun ColumnScope.CalendarEventsPanel(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { month = month.plusMonths(1) },
+                    ) {
+                        Haptics.light(context, view)
+                        month = month.plusMonths(1)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -377,7 +341,10 @@ private fun ColumnScope.CalendarEventsPanel(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
-                                ) { onSelectDate(date) },
+                                ) {
+                                    Haptics.light(context, view)
+                                    onSelectDate(date)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -515,7 +482,7 @@ private fun ColumnScope.CalendarEventsPanel(
 }
 
 @Composable
-private fun MiuixBottomSheetDialog(
+private fun MiuixEditorPage(
     title: String,
     onDelete: (() -> Unit)?,
     confirmEnabled: Boolean,
@@ -524,140 +491,132 @@ private fun MiuixBottomSheetDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler { onDismiss() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bg)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
+            // Top bar with left back button, centered bold title, optional right delete action
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(p.surface)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .align(Alignment.CenterStart)
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.surface)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            Haptics.light(context, view)
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Subtle MIUIX sheet drag pill
-                    Box(
+                    Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = p.ink, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.ink,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                if (onDelete != null) {
+                    Text(
+                        text = "删除",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.danger,
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(p.border)
+                            .align(Alignment.CenterEnd)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                Haptics.reject(context, view)
+                                onDelete()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
+                }
+            }
 
-                    // Centered header with optional right delete action
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = title,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = p.ink,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
-                        if (onDelete != null) {
-                            Text(
-                                text = "删除",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = p.danger,
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onDelete()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+            // Scrollable content
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content
+            )
 
-                    // Scrollable body
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        content = content
+            // Equal-width dual MIUIX bottom action buttons
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(p.bg)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.surface)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                Haptics.light(context, view)
+                                onDismiss()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("取消", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (confirmEnabled) p.accent else p.accent.copy(alpha = 0.35f))
+                        .clickable(
+                            enabled = confirmEnabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            Haptics.confirm(context, view)
+                            onConfirm()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "保存",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
                     )
-
-                    // Equal-width dual MIUIX action buttons
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(p.surfaceMuted)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onDismiss
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("取消", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (confirmEnabled) p.accent else p.accent.copy(alpha = 0.35f))
-                                .clickable(
-                                    enabled = confirmEnabled,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onConfirm()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "保存",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -683,11 +642,11 @@ private fun MiuixTextField(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(p.surfaceMuted)
+            .background(p.surface)
             .then(
                 if (focused) Modifier.border(1.2.dp, p.accent, shape) else Modifier
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart
     ) {
         if (value.isEmpty()) {
@@ -715,6 +674,7 @@ private fun MiuixSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) p.accent else p.border,
@@ -730,15 +690,15 @@ private fun MiuixSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(p.surfaceMuted)
+            .background(p.surface)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                Haptics.light(context, view)
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -817,7 +777,7 @@ private fun showTimePicker(
 }
 
 @Composable
-private fun TodoEditorDialog(
+fun TodoEditorScreen(
     initial: LocalTodo?,
     defaultDate: String,
     onSave: (LocalTodo) -> Unit,
@@ -828,17 +788,17 @@ private fun TodoEditorDialog(
     val context = LocalContext.current
     val today = remember { LocalDate.now() }
 
-    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
-    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
-    var dueDate by remember { mutableStateOf(initial?.dueDate ?: defaultDate) }
-    var dueTime by remember { mutableStateOf(initial?.dueTime ?: "09:00") }
-    var category by remember { mutableStateOf(initial?.category ?: "学习") }
-    var priority by remember { mutableIntStateOf(initial?.priority ?: 1) }
-    var repeatRule by remember { mutableStateOf(initial?.repeatRule ?: RepeatRule.SINGLE) }
-    var repeatParam by remember { mutableStateOf(initial?.repeatParam.orEmpty()) }
-    var reminder by remember { mutableStateOf(initial?.reminderEnabled ?: false) }
+    var title by remember(initial?.id, defaultDate) { mutableStateOf(initial?.title.orEmpty()) }
+    var note by remember(initial?.id, defaultDate) { mutableStateOf(initial?.note.orEmpty()) }
+    var dueDate by remember(initial?.id, defaultDate) { mutableStateOf(initial?.dueDate ?: defaultDate) }
+    var dueTime by remember(initial?.id, defaultDate) { mutableStateOf(initial?.dueTime ?: "09:00") }
+    var category by remember(initial?.id, defaultDate) { mutableStateOf(initial?.category ?: "学习") }
+    var priority by remember(initial?.id, defaultDate) { mutableIntStateOf(initial?.priority ?: 1) }
+    var repeatRule by remember(initial?.id, defaultDate) { mutableStateOf(initial?.repeatRule ?: RepeatRule.SINGLE) }
+    var repeatParam by remember(initial?.id, defaultDate) { mutableStateOf(initial?.repeatParam.orEmpty()) }
+    var reminder by remember(initial?.id, defaultDate) { mutableStateOf(initial?.reminderEnabled ?: false) }
 
-    MiuixBottomSheetDialog(
+    MiuixEditorPage(
         title = if (initial == null) "新建待办" else "编辑待办",
         onDelete = onDelete,
         confirmEnabled = title.isNotBlank(),
@@ -884,7 +844,7 @@ private fun TodoEditorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(p.surfaceMuted)
+                .background(p.surface)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -917,7 +877,7 @@ private fun TodoEditorDialog(
                     modifier = Modifier
                         .weight(1.3f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(p.surface)
+                        .background(p.surfaceMuted)
                         .clickable { showDatePicker(context, dueDate, today) { dueDate = it } }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -935,7 +895,7 @@ private fun TodoEditorDialog(
                     modifier = Modifier
                         .weight(0.7f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(p.surface)
+                        .background(p.surfaceMuted)
                         .clickable { showTimePicker(context, dueTime, 9, 0) { dueTime = it } }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1001,7 +961,7 @@ private fun TodoEditorDialog(
 }
 
 @Composable
-private fun EventEditorDialog(
+fun EventEditorScreen(
     initial: LocalEvent?,
     defaultDate: String,
     onSave: (LocalEvent) -> Unit,
@@ -1009,21 +969,21 @@ private fun EventEditorDialog(
     onDismiss: () -> Unit
 ) {
     val p = LocalCloudPalette.current
-    val view = LocalView.current
     val context = LocalContext.current
+    val view = LocalView.current
     val today = remember { LocalDate.now() }
     val eventColors = if (p.isDark) EVENT_ACCENT_DARK else EVENT_ACCENT_LIGHT
 
-    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
-    var date by remember { mutableStateOf(initial?.date ?: defaultDate) }
-    var startTime by remember { mutableStateOf(initial?.startTime ?: "14:00") }
-    var endTime by remember { mutableStateOf(initial?.endTime ?: "15:00") }
-    var location by remember { mutableStateOf(initial?.location.orEmpty()) }
-    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
-    var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: 0) }
-    var reminder by remember { mutableStateOf(initial?.reminderEnabled ?: true) }
+    var title by remember(initial?.id, defaultDate) { mutableStateOf(initial?.title.orEmpty()) }
+    var date by remember(initial?.id, defaultDate) { mutableStateOf(initial?.date ?: defaultDate) }
+    var startTime by remember(initial?.id, defaultDate) { mutableStateOf(initial?.startTime ?: "14:00") }
+    var endTime by remember(initial?.id, defaultDate) { mutableStateOf(initial?.endTime ?: "15:00") }
+    var location by remember(initial?.id, defaultDate) { mutableStateOf(initial?.location.orEmpty()) }
+    var note by remember(initial?.id, defaultDate) { mutableStateOf(initial?.note.orEmpty()) }
+    var colorIndex by remember(initial?.id, defaultDate) { mutableIntStateOf(initial?.colorIndex ?: 0) }
+    var reminder by remember(initial?.id, defaultDate) { mutableStateOf(initial?.reminderEnabled ?: true) }
 
-    MiuixBottomSheetDialog(
+    MiuixEditorPage(
         title = if (initial == null) "新建日程" else "编辑日程",
         onDelete = onDelete,
         confirmEnabled = title.isNotBlank() && date.isNotBlank(),
@@ -1055,7 +1015,7 @@ private fun EventEditorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(p.surfaceMuted)
+                .background(p.surface)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1072,7 +1032,7 @@ private fun EventEditorDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(p.surface)
+                    .background(p.surfaceMuted)
                     .clickable { showDatePicker(context, date, today) { date = it } }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1099,7 +1059,7 @@ private fun EventEditorDialog(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(p.surface)
+                        .background(p.surfaceMuted)
                         .clickable { showTimePicker(context, startTime, 14, 0) { startTime = it } }
                         .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1120,7 +1080,7 @@ private fun EventEditorDialog(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(p.surface)
+                        .background(p.surfaceMuted)
                         .clickable { showTimePicker(context, endTime, 15, 0) { endTime = it } }
                         .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1180,7 +1140,7 @@ private fun EventEditorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(p.surfaceMuted)
+                .background(p.surface)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1201,7 +1161,7 @@ private fun EventEditorDialog(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                Haptics.light(context, view)
                                 colorIndex = idx
                             },
                         contentAlignment = Alignment.Center

@@ -1,6 +1,5 @@
 package cn.edu.bupt.cloud.ui.screens
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -33,6 +32,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +44,7 @@ import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 import cn.edu.bupt.cloud.ui.theme.courseBlockColors
@@ -60,6 +61,7 @@ private val TIME_COL_WIDTH = 28.dp
 @Composable
 fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val currentWeek = remember(state.timetable) { SchedulePlanner.calculateWeek(state.timetable) }
@@ -78,7 +80,7 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
             .distinctUntilChanged()
             .drop(1)
             .collect {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                Haptics.medium(context, view)
             }
     }
 
@@ -201,7 +203,10 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
                         enabled = !state.syncingJwgl,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { vm.syncTimetableOnly() }
+                    ) {
+                        Haptics.light(context, view)
+                        vm.syncTimetableOnly()
+                    }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)

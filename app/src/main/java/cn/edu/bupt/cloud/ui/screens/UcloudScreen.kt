@@ -8,11 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,6 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +49,7 @@ import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.HairlineCard
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
@@ -50,7 +57,24 @@ import cn.edu.bupt.cloud.ui.theme.TabularStyle
 @Composable
 fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
-    var subTab by remember { mutableIntStateOf(0) } // 0 = 待办, 1 = 课程作业
+    val context = LocalContext.current
+    val view = LocalView.current
+    var subTab by remember { mutableIntStateOf(0) } // 0 = 未完成待办, 1 = 已提交待办
+    var searchQuery by remember { mutableStateOf("") }
+
+    val query = searchQuery.trim()
+    val filteredUndone = remember(state.ucloudTodos, query) {
+        if (query.isEmpty()) state.ucloudTodos
+        else state.ucloudTodos.filter {
+            it.title.contains(query, ignoreCase = true) || it.siteName.contains(query, ignoreCase = true)
+        }
+    }
+    val filteredSubmitted = remember(state.ucloudSubmittedTodos, query) {
+        if (query.isEmpty()) state.ucloudSubmittedTodos
+        else state.ucloudSubmittedTodos.filter {
+            it.title.contains(query, ignoreCase = true) || it.siteName.contains(query, ignoreCase = true)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -80,7 +104,10 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
                         enabled = !state.syncingUcloud,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { vm.syncUcloudTodos() }
+                    ) {
+                        Haptics.light(context, view)
+                        vm.syncUcloudTodos()
+                    }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -94,13 +121,62 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
             }
         }
 
+        // MIUIX top search bar
+        val searchInteraction = remember { MutableInteractionSource() }
+        val searchFocused by searchInteraction.collectIsFocusedAsState()
+        val searchShape = RoundedCornerShape(14.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(searchShape)
+                .background(p.surface)
+                .then(
+                    if (searchFocused) Modifier.border(1.2.dp, p.accent, searchShape) else Modifier
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(AppIcons.Search, contentDescription = "搜索", tint = p.ink3, modifier = Modifier.size(16.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (searchQuery.isEmpty()) {
+                    Text("搜索作业标题或课程名", fontSize = 13.5.sp, color = p.ink3)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    interactionSource = searchInteraction,
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.5.sp, color = p.ink),
+                    cursorBrush = SolidColor(p.accent),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Icon(
+                    AppIcons.Close,
+                    contentDescription = "清除搜索",
+                    tint = p.ink3,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            Haptics.light(context, view)
+                            searchQuery = ""
+                        }
+                )
+            }
+        }
+
         SegmentedTabs(
-            options = listOf("未完成待办 (${state.ucloudTodos.size})", "全部课程 (${state.ucloudCourses.size})"),
+            options = listOf("未完成待办 (${filteredUndone.size})", "已提交待办 (${filteredSubmitted.size})"),
             selectedIndex = subTab,
             onSelect = { subTab = it }
         )
 
-        if (state.ucloudSession.accessToken.isBlank() && state.ucloudTodos.isEmpty()) {
+        if (state.ucloudSession.accessToken.isBlank() && state.ucloudTodos.isEmpty() && state.ucloudSubmittedTodos.isEmpty()) {
             EmptyNoteCard(
                 title = "尚未登录云邮平台",
                 subtitle = "请使用统一身份认证账号密码登录后查看并提交作业",
@@ -111,69 +187,43 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
         }
 
         if (subTab == 0) {
-            if (state.ucloudTodos.isEmpty()) {
-                EmptyNoteCard(title = "暂无未完成待办", subtitle = "所有已发布的云邮作业或问卷均已处理")
+            if (filteredUndone.isEmpty()) {
+                EmptyNoteCard(
+                    title = if (query.isNotEmpty()) "未找到匹配的未完成待办" else "暂无未完成待办",
+                    subtitle = if (query.isNotEmpty()) "可尝试更换搜索关键词" else "所有已发布的云邮作业或问卷均已处理"
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.ucloudTodos, key = { it.activityId }) { todo ->
+                    items(filteredUndone, key = { it.activityId }) { todo ->
                         UcloudTodoCard(todo = todo, onClick = { vm.openAssignmentDetail(todo.activityId) })
                     }
                 }
             }
         } else {
-            val selectedCourse = state.selectedCourseForWorks
-            if (selectedCourse == null) {
+            if (state.loadingSubmittedTodos && state.ucloudSubmittedTodos.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.2.dp, color = p.accent)
+                    Text("正在同步已提交记录...", fontSize = 12.5.sp, color = p.ink3)
+                }
+            } else if (filteredSubmitted.isEmpty()) {
+                EmptyNoteCard(
+                    title = if (query.isNotEmpty()) "未找到匹配的已提交待办" else "暂无已提交待办",
+                    subtitle = if (query.isNotEmpty()) "可尝试更换搜索关键词" else "已提交的课程作业将会汇总显示在这里"
+                )
+            } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.ucloudCourses, key = { it.siteId }) { course ->
-                        HairlineCard(onClick = { vm.selectCourseForWorks(course) }) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(course.siteName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink)
-                                    if (course.teacherName.isNotBlank()) {
-                                        Text(course.teacherName, fontSize = 12.sp, color = p.ink3)
-                                    }
-                                }
-                                Icon(AppIcons.ChevronRight, contentDescription = null, tint = p.ink3, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { vm.selectCourseForWorks(null) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = p.accent, modifier = Modifier.size(16.dp))
-                    Text("返回课程列表 · ${selectedCourse.siteName}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
-                }
-                if (state.loadingCourseWorks) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = p.accent)
-                    }
-                } else if (state.selectedCourseWorks.isEmpty()) {
-                    EmptyNoteCard(title = "暂无作业记录", subtitle = "该课程暂未发布作业")
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(state.selectedCourseWorks, key = { it.activityId }) { hw ->
-                            UcloudTodoCard(todo = hw, onClick = { vm.openAssignmentDetail(hw.activityId) })
-                        }
+                    items(filteredSubmitted, key = { it.activityId }) { hw ->
+                        UcloudTodoCard(todo = hw, onClick = { vm.openAssignmentDetail(hw.activityId) })
                     }
                 }
             }
@@ -240,6 +290,8 @@ fun AssignmentDetailDialog(
     onDismiss: () -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val detail = state.activeDetail
     var answerText by remember(detail?.assignmentId) { mutableStateOf(detail?.submittedContent.orEmpty()) }
     val pendingFiles = remember(detail?.assignmentId) { mutableStateListOf<PendingUploadFile>() }
@@ -459,6 +511,7 @@ fun AssignmentDetailDialog(
             },
             confirmButton = {
                 Button(onClick = {
+                    Haptics.confirm(context, view)
                     showConfirm = false
                     vm.submitUcloudHomework(
                         assignmentId = detail.assignmentId,

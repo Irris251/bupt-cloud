@@ -1,6 +1,5 @@
 package cn.edu.bupt.cloud.ui
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -31,25 +30,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.screens.AssignmentDetailDialog
 import cn.edu.bupt.cloud.ui.screens.CampusScreen
+import cn.edu.bupt.cloud.ui.screens.EventEditorScreen
 import cn.edu.bupt.cloud.ui.screens.PlannerScreen
 import cn.edu.bupt.cloud.ui.screens.QrScannerScreen
 import cn.edu.bupt.cloud.ui.screens.SettingsDialog
 import cn.edu.bupt.cloud.ui.screens.TimetableScreen
 import cn.edu.bupt.cloud.ui.screens.TodayScreen
+import cn.edu.bupt.cloud.ui.screens.TodoEditorScreen
 import cn.edu.bupt.cloud.ui.screens.UcloudScreen
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 
@@ -157,11 +162,11 @@ fun BuptCloudApp(vm: MainViewModel = viewModel()) {
             visible = state.loadingDetail || state.activeDetail != null,
             enter = slideInHorizontally(
                 animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
-                initialOffsetX = { it / 6 }
+                initialOffsetX = { it / 3 }
             ) + fadeIn(tween(200)),
             exit = slideOutHorizontally(
                 animationSpec = tween(180),
-                targetOffsetX = { it / 6 }
+                targetOffsetX = { it / 3 }
             ) + fadeOut(tween(160))
         ) {
             AssignmentDetailDialog(
@@ -169,6 +174,56 @@ fun BuptCloudApp(vm: MainViewModel = viewModel()) {
                 vm = vm,
                 onDismiss = vm::closeAssignmentDetail
             )
+        }
+
+        var lastEditor by remember { mutableStateOf<PlannerEditorTarget?>(null) }
+        if (state.plannerEditor != null) {
+            lastEditor = state.plannerEditor
+        }
+        AnimatedVisibility(
+            visible = state.plannerEditor != null,
+            enter = slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetX = { it / 3 }
+            ) + fadeIn(tween(200)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(180),
+                targetOffsetX = { it / 3 }
+            ) + fadeOut(tween(160))
+        ) {
+            when (val target = lastEditor) {
+                is PlannerEditorTarget.Todo -> TodoEditorScreen(
+                    initial = target.initial,
+                    defaultDate = target.defaultDate,
+                    onSave = { todo ->
+                        vm.saveLocalTodo(todo)
+                        vm.closePlannerEditor()
+                    },
+                    onDelete = target.initial?.let { t ->
+                        {
+                            vm.deleteLocalTodo(t.id)
+                            vm.closePlannerEditor()
+                        }
+                    },
+                    onDismiss = vm::closePlannerEditor
+                )
+                is PlannerEditorTarget.Event -> EventEditorScreen(
+                    initial = target.initial,
+                    defaultDate = target.defaultDate,
+                    onSave = { ev ->
+                        vm.saveLocalEvent(ev)
+                        vm.closePlannerEditor()
+                    },
+                    onDelete = target.initial?.let { e ->
+                        {
+                            vm.deleteLocalEvent(e.id)
+                            vm.closePlannerEditor()
+                        }
+                    },
+                    onDismiss = vm::closePlannerEditor
+                )
+                null -> Unit
+            }
         }
 
         // Top floating MIUIX toast banner above overlays and soft keyboard
@@ -208,6 +263,7 @@ private fun MiuixBottomBar(
     onSelect: (MainTab) -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
     Column(
         modifier = Modifier
@@ -255,7 +311,7 @@ private fun MiuixBottomBar(
                             interactionSource = interactionSource,
                             indication = null
                         ) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            Haptics.medium(context, view)
                             onSelect(item.tab)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally,
