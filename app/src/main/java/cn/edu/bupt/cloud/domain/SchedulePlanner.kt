@@ -68,6 +68,31 @@ object SchedulePlanner {
         return 14
     }
 
+    /**
+     * Maps [now] onto [0f, PERIOD_TIMES.size] ([0f, 14f]) matching equal-height period rows.
+     * Breaks between periods park at the integer boundary index.
+     */
+    fun currentTimeSlotPosition(now: LocalTime = LocalTime.now()): Float {
+        if (PERIOD_TIMES.isEmpty()) return 0f
+        val firstStart = LocalTime.parse(PERIOD_TIMES.first().start)
+        if (!now.isAfter(firstStart)) return 0f
+
+        for (index in PERIOD_TIMES.indices) {
+            val pt = PERIOD_TIMES[index]
+            val start = LocalTime.parse(pt.start)
+            val end = LocalTime.parse(pt.end)
+            if (now.isBefore(start)) {
+                return index.toFloat()
+            }
+            if (!now.isAfter(end)) {
+                val totalSec = ChronoUnit.SECONDS.between(start, end).coerceAtLeast(1L)
+                val elapsedSec = ChronoUnit.SECONDS.between(start, now).coerceIn(0L, totalSec)
+                return index.toFloat() + (elapsedSec.toFloat() / totalSec.toFloat())
+            }
+        }
+        return PERIOD_TIMES.size.toFloat()
+    }
+
     data class TodayCourseHighlight(
         val ongoing: CourseSlot? = null,
         val next: CourseSlot? = null,

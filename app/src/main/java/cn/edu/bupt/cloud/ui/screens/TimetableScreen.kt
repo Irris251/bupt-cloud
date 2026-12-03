@@ -1,7 +1,11 @@
 package cn.edu.bupt.cloud.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +36,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -48,10 +57,11 @@ import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 import cn.edu.bupt.cloud.ui.theme.courseBlockColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private val DAY_HEADERS = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -66,7 +76,24 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val currentWeek = remember(state.timetable) { SchedulePlanner.calculateWeek(state.timetable) }
     val maxWeek = remember(state.timetable) { maxOf(state.timetable.maxWeek, 25) }
-    val today = remember { LocalDate.now() }
+    var nowDateTime by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowDateTime = LocalDateTime.now()
+        }
+    }
+    val today = nowDateTime.toLocalDate()
+    val nowTime = nowDateTime.toLocalTime()
+    val targetTimeSlot = remember(nowTime) { SchedulePlanner.currentTimeSlotPosition(nowTime) }
+    val nowTimeLabel = remember(nowTime) { nowTime.format(DateTimeFormatter.ofPattern("HH:mm")) }
+    val animatedTimeSlot = remember { Animatable(0f) }
+    LaunchedEffect(targetTimeSlot) {
+        animatedTimeSlot.animateTo(
+            targetValue = targetTimeSlot,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+        )
+    }
     var inspectedCourse by remember { mutableStateOf<CourseSlot?>(null) }
 
     val pagerState = rememberPagerState(
@@ -299,6 +326,10 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
                     val weekCourses = remember(state.timetable, targetWeek) {
                         SchedulePlanner.coursesForWeek(state.timetable, targetWeek)
                     }
+                    val pageDates = remember(state.timetable, targetWeek) {
+                        SchedulePlanner.weekDates(state.timetable, targetWeek)
+                    }
+                    val todayColIdx = pageDates.indexOf(today)
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val dayColWidth = (maxWidth - TIME_COL_WIDTH) / 7f
@@ -342,7 +373,36 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
                             }
                         }
 
-                        // Tight top-aligned MIUIX course blocks with full compact room code
+                        // Layer 1: Today column highlight & elapsed sweep wash beneath courses
+                        if (todayColIdx in 0..6) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val colLeft = TIME_COL_WIDTH.toPx() + dayColWidth.toPx() * todayColIdx
+                                val colWidth = dayColWidth.toPx()
+                                val pointerY = (SLOT_HEIGHT.toPx() * animatedTimeSlot.value).coerceIn(0f, size.height)
+
+                                drawRect(
+                                    color = p.accent.copy(alpha = if (p.isDark) 0.05f else 0.035f),
+                                    topLeft = Offset(colLeft, 0f),
+                                    size = Size(colWidth, size.height)
+                                )
+                                if (pointerY > 0.5f) {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                p.danger.copy(alpha = if (p.isDark) 0.04f else 0.025f),
+                                                p.danger.copy(alpha = if (p.isDark) 0.16f else 0.11f)
+                                            ),
+                                            startY = 0f,
+                                            endY = pointerY
+                                        ),
+                                        topLeft = Offset(colLeft, 0f),
+                                        size = Size(colWidth, pointerY)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Layer 2: Tight top-aligned MIUIX course blocks with full compact room code
                         weekCourses.forEach { course ->
                             val dayIdx = (course.weekday - 1).coerceIn(0, 6)
                             val s = course.sectionStart.coerceIn(1, 14)
@@ -391,6 +451,89 @@ fun TimetableScreen(state: AppUiState, vm: MainViewModel) {
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        // Layer 3: Sweeping current-time pointer & time badge above courses
+                        if (todayColIdx in 0..6) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val colLeft = TIME_COL_WIDTH.toPx() + dayColWidth.toPx() * todayColIdx
+                                val colWidth = dayColWidth.toPx()
+                                val rawY = SLOT_HEIGHT.toPx() * animatedTimeSlot.value
+                                val lineY = rawY.coerceIn(2.dp.toPx(), size.height - 2.dp.toPx())
+
+                                val trailH = minOf(12.dp.toPx(), lineY)
+                                if (trailH > 1f) {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                p.danger.copy(alpha = if (p.isDark) 0.22f else 0.15f)
+                                            ),
+                                            startY = lineY - trailH,
+                                            endY = lineY
+                                        ),
+                                        topLeft = Offset(colLeft, lineY - trailH),
+                                        size = Size(colWidth, trailH)
+                                    )
+                                }
+
+                                if (todayColIdx > 0) {
+                                    drawLine(
+                                        color = p.danger.copy(alpha = 0.28f),
+                                        start = Offset(TIME_COL_WIDTH.toPx(), lineY),
+                                        end = Offset(colLeft, lineY),
+                                        strokeWidth = 0.8.dp.toPx()
+                                    )
+                                }
+
+                                drawLine(
+                                    color = p.danger,
+                                    start = Offset(colLeft, lineY),
+                                    end = Offset(colLeft + colWidth, lineY),
+                                    strokeWidth = 1.8.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+
+                                val dotCenter = Offset(colLeft, lineY)
+                                drawCircle(
+                                    color = p.danger.copy(alpha = 0.24f),
+                                    radius = 4.8.dp.toPx(),
+                                    center = dotCenter
+                                )
+                                drawCircle(
+                                    color = p.bg,
+                                    radius = 3.4.dp.toPx(),
+                                    center = dotCenter
+                                )
+                                drawCircle(
+                                    color = p.danger,
+                                    radius = 2.4.dp.toPx(),
+                                    center = dotCenter
+                                )
+                            }
+
+                            val pillTop = (SLOT_HEIGHT * animatedTimeSlot.value - 7.dp)
+                                .coerceIn(0.dp, totalHeight - 14.dp)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = 0.5.dp, y = pillTop)
+                                    .width(TIME_COL_WIDTH - 1.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(p.danger),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = nowTimeLabel,
+                                    fontSize = 7.5.sp,
+                                    lineHeight = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TabularStyle
+                                )
                             }
                         }
                     }

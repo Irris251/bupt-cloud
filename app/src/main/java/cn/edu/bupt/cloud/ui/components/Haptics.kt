@@ -2,6 +2,7 @@ package cn.edu.bupt.cloud.ui.components
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -30,11 +31,31 @@ object Haptics {
         }
     }
 
-    private fun vibrateEffect(context: Context, effect: VibrationEffect, view: View?, fallbackConst: Int): Boolean {
+    private fun supportsPrimitives(vib: Vibrator, vararg ids: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            vib.areAllPrimitivesSupported(*ids)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateEffect(
+        context: Context,
+        vib: Vibrator?,
+        effect: VibrationEffect,
+        view: View?,
+        fallbackConst: Int
+    ): Boolean {
         try {
-            val vib = vibrator(context)
             if (vib != null && vib.hasVibrator()) {
-                vib.vibrate(effect)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+                    vib.vibrate(effect, attrs)
+                } else {
+                    vib.vibrate(effect)
+                }
                 return true
             }
         } catch (_: Throwable) {
@@ -47,49 +68,95 @@ object Haptics {
     }
 
     fun light(context: Context, view: View? = null) {
-        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-        } else {
-            VibrationEffect.createOneShot(16L, 165)
+        val vib = vibrator(context)
+        val effect = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vib != null &&
+                supportsPrimitives(vib, VibrationEffect.Composition.PRIMITIVE_TICK) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.22f)
+                    .compose()
+            vib?.hasAmplitudeControl() == true ->
+                VibrationEffect.createOneShot(6L, 45)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            else ->
+                VibrationEffect.createOneShot(6L, VibrationEffect.DEFAULT_AMPLITUDE)
         }
-        vibrateEffect(context, effect, view, HapticFeedbackConstants.CLOCK_TICK)
+        vibrateEffect(context, vib, effect, view, HapticFeedbackConstants.CLOCK_TICK)
     }
 
     fun medium(context: Context, view: View? = null) {
-        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-        } else {
-            VibrationEffect.createOneShot(24L, 220)
+        val vib = vibrator(context)
+        val effect = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vib != null &&
+                supportsPrimitives(vib, VibrationEffect.Composition.PRIMITIVE_CLICK) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.36f)
+                    .compose()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vib != null &&
+                supportsPrimitives(vib, VibrationEffect.Composition.PRIMITIVE_TICK) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.48f)
+                    .compose()
+            vib?.hasAmplitudeControl() == true ->
+                VibrationEffect.createOneShot(9L, 85)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            else ->
+                VibrationEffect.createOneShot(9L, VibrationEffect.DEFAULT_AMPLITUDE)
         }
-        val fb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            HapticFeedbackConstants.CONFIRM
-        } else {
-            HapticFeedbackConstants.KEYBOARD_TAP
-        }
-        vibrateEffect(context, effect, view, fb)
+        vibrateEffect(context, vib, effect, view, HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     fun confirm(context: Context, view: View? = null) {
-        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
-        } else {
-            VibrationEffect.createWaveform(longArrayOf(0L, 16L, 50L, 22L), intArrayOf(0, 180, 0, 230), -1)
+        val vib = vibrator(context)
+        val effect = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vib != null &&
+                supportsPrimitives(
+                    vib,
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK
+                ) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.26f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.44f, 34)
+                    .compose()
+            vib?.hasAmplitudeControl() == true ->
+                VibrationEffect.createWaveform(longArrayOf(0L, 7L, 34L, 9L), intArrayOf(0, 65, 0, 100), -1)
+            else ->
+                VibrationEffect.createWaveform(longArrayOf(0L, 7L, 34L, 9L), -1)
         }
         val fb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.CONFIRM
         } else {
             HapticFeedbackConstants.VIRTUAL_KEY
         }
-        vibrateEffect(context, effect, view, fb)
+        vibrateEffect(context, vib, effect, view, fb)
     }
 
     fun reject(context: Context, view: View? = null) {
-        val effect = VibrationEffect.createWaveform(longArrayOf(0L, 20L, 45L, 20L), intArrayOf(0, 200, 0, 150), -1)
+        val vib = vibrator(context)
+        val effect = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vib != null &&
+                supportsPrimitives(
+                    vib,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK
+                ) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.40f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.24f, 28)
+                    .compose()
+            vib?.hasAmplitudeControl() == true ->
+                VibrationEffect.createWaveform(longArrayOf(0L, 9L, 28L, 7L), intArrayOf(0, 95, 0, 65), -1)
+            else ->
+                VibrationEffect.createWaveform(longArrayOf(0L, 9L, 28L, 7L), -1)
+        }
         val fb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.REJECT
         } else {
             HapticFeedbackConstants.LONG_PRESS
         }
-        vibrateEffect(context, effect, view, fb)
+        vibrateEffect(context, vib, effect, view, fb)
     }
 }
