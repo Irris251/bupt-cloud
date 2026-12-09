@@ -11,6 +11,7 @@ import cn.edu.bupt.cloud.core.LocalDatabase
 import cn.edu.bupt.cloud.core.ReminderScheduler
 import cn.edu.bupt.cloud.core.SecureVault
 import cn.edu.bupt.cloud.domain.CourseSlot
+import cn.edu.bupt.cloud.domain.DormBuilding
 import cn.edu.bupt.cloud.domain.ElectricityInfo
 import cn.edu.bupt.cloud.domain.EmptyRoom
 import cn.edu.bupt.cloud.domain.ExamItem
@@ -90,9 +91,11 @@ data class AppUiState(
 
     // Dormitory Electricity
     val elecAreaId: Int = 2,
-    val elecBuildingId: String = "沙河校区雁北园A楼",
+    val elecBuildingId: String = "沙河校区雁北园1号楼",
     val elecFloor: String = "",
     val elecRoom: String = "",
+    val elecLiveBuildings: Map<Int, List<DormBuilding>> = emptyMap(),
+    val loadingElecBuildings: Boolean = false,
     val elecInfo: ElectricityInfo? = null,
     val loadingElec: Boolean = false,
     val elecError: String = "",
@@ -166,8 +169,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val defaultElecArea = if (savedCampus == "01") 1 else 2
             val elecAreaId = db.getMeta("elec_area_id").toIntOrNull()?.takeIf { it in 1..2 } ?: defaultElecArea
-            val savedElecBuilding = db.getMeta("elec_building_id").ifBlank {
-                ElectricityClient.buildingsForArea(elecAreaId).firstOrNull()?.id ?: "沙河校区雁北园A楼"
+            val rawSavedBuilding = db.getMeta("elec_building_id")
+            val savedElecBuilding = if (rawSavedBuilding.isBlank()) {
+                ElectricityClient.buildingsForArea(elecAreaId).firstOrNull()?.id ?: "沙河校区雁北园1号楼"
+            } else {
+                ElectricityClient.findBuilding(rawSavedBuilding, elecAreaId).id
             }
             val savedElecFloor = db.getMeta("elec_floor")
             val savedElecRoom = db.getMeta("elec_room")
@@ -811,6 +817,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadLiveDormBuildings(areaId: Int = _state.value.elecAreaId, force: Boolean = false) {
+        val st = _state.value
+        val u = st.ucloudSession.username.trim()
+        val p = st.ucloudSession.password
+        if (u.isEmpty() || p.isEmpty()) return
+        if (!force && !st.elecLiveBuildings[areaId].isNullOrEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(loadingElecBuildings = true) }
+            try {
+                val live = withContext(Dispatchers.IO) {
+                    if (force) ElectricityClient.clearSession()
+                    ElectricityClient.fetchBuildingsForArea(u, p, areaId)
+                }
+                if (live.isNotEmpty()) {
+                    _state.update { cur ->
+                        val nextMap = cur.elecLiveBuildings.toMutableMap().apply { put(areaId, live) }
+                        val resolvedId = if (cur.elecAreaId == areaId) {
+                            ElectricityClient.findBuilding(cur.elecBuildingId, areaId, live).id
+                        } else cur.elecBuildingId
+                        cur.copy(
+                            loadingElecBuildings = false,
+                            elecLiveBuildings = nextMap,
+                            elecBuildingId = resolvedId
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(loadingElecBuildings = false) }
+                }
+            } catch (_: Throwable) {
+                _state.update { it.copy(loadingElecBuildings = false) }
+            }
+        }
+    }
+
     fun queryElectricity() {
         val st = _state.value
         val u = st.ucloudSession.username.trim()
@@ -823,10 +863,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val room = st.elecRoom.trim()
         if (room.isEmpty()) {
-            _state.update { it.copy(elecError = "请输入宿舍房间号（如 512 / 308）") }
+            _state.update { it.copy(elecError = "请输入宿舍房间号（如 203 / 512）") }
             return
         }
-        val building = ElectricityClient.findBuilding(st.elecBuildingId, st.elecAreaId)
+        val livePool = st.elecLiveBuildings[st.elecAreaId].orEmpty()
+        val building = ElectricityClient.findBuilding(st.elecBuildingId, st.elecAreaId, livePool)
         viewModelScope.launch {
             _state.update { it.copy(loadingElec = true, elecError = "") }
             try {

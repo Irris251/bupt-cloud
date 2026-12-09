@@ -279,7 +279,7 @@ fun ExpandableRemoteAttachmentItem(
         val ext = resolveExt(attachment.name, attachment.ext).uppercase()
         if (ext.isNotEmpty()) append(ext)
         if (attachment.sizeUnit.isNotBlank()) {
-            if (isNotEmpty()) append(" · ")
+            if (isNotEmpty()) append(" ")
             append(attachment.sizeUnit)
         }
     }

@@ -431,7 +431,7 @@ private fun ExamItemCard(exam: ExamItem) {
             if (exam.location.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(AppIcons.Pin, contentDescription = null, tint = p.ink3, modifier = Modifier.size(13.dp))
-                    val seatSuffix = if (exam.seatNo.isNotBlank()) " · 座位 ${exam.seatNo}" else ""
+                    val seatSuffix = if (exam.seatNo.isNotBlank()) "（座位 ${exam.seatNo}）" else ""
                     Text("${exam.location}$seatSuffix", fontSize = 12.5.sp, color = p.ink2, style = TabularStyle)
                 }
             }
@@ -439,7 +439,7 @@ private fun ExamItemCard(exam: ExamItem) {
                 val extra = listOfNotNull(
                     exam.examType.ifBlank { null },
                     exam.classCohort.ifBlank { null }?.let { "班级 $it" }
-                ).joinToString(" · ")
+                ).joinToString("  ")
                 Text(extra, fontSize = 11.sp, color = p.ink3)
             }
         }

@@ -185,9 +185,18 @@ fun ElectricityScreen(
         return
     }
 
-    val buildings = remember(state.elecAreaId) { ElectricityClient.buildingsForArea(state.elecAreaId) }
-    val selectedBuilding = remember(state.elecBuildingId, state.elecAreaId) {
-        ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId)
+    val liveBuildingsForArea = state.elecLiveBuildings[state.elecAreaId].orEmpty()
+    val buildings = remember(state.elecAreaId, liveBuildingsForArea) {
+        liveBuildingsForArea.ifEmpty { ElectricityClient.buildingsForArea(state.elecAreaId) }
+    }
+    val selectedBuilding = remember(state.elecBuildingId, state.elecAreaId, liveBuildingsForArea) {
+        ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId, liveBuildingsForArea)
+    }
+
+    LaunchedEffect(state.elecAreaId, state.ucloudSession.username) {
+        if (state.ucloudSession.username.isNotBlank()) {
+            vm.loadLiveDormBuildings(state.elecAreaId)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -342,23 +351,39 @@ fun ElectricityScreen(
                 Text("自动记住上次查询的校区、楼栋与房间号，直连 app.bupt.edu.cn", fontSize = 11.5.sp, color = p.ink3)
                 Spacer(Modifier.height(10.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        label = "沙河校区",
-                        selected = state.elecAreaId == 2,
-                        onClick = {
-                            val first = ElectricityClient.buildingsForArea(2).first()
-                            vm.updateDormSelection(2, first.id, "", state.elecRoom)
-                        }
-                    )
-                    FilterChip(
-                        label = "西土城校区",
-                        selected = state.elecAreaId == 1,
-                        onClick = {
-                            val first = ElectricityClient.buildingsForArea(1).first()
-                            vm.updateDormSelection(1, first.id, "", state.elecRoom)
-                        }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            label = "沙河校区",
+                            selected = state.elecAreaId == 2,
+                            onClick = {
+                                val targetPool = state.elecLiveBuildings[2].orEmpty().ifEmpty { ElectricityClient.buildingsForArea(2) }
+                                vm.updateDormSelection(2, targetPool.first().id, "", state.elecRoom)
+                            }
+                        )
+                        FilterChip(
+                            label = "西土城校区",
+                            selected = state.elecAreaId == 1,
+                            onClick = {
+                                val targetPool = state.elecLiveBuildings[1].orEmpty().ifEmpty { ElectricityClient.buildingsForArea(1) }
+                                vm.updateDormSelection(1, targetPool.first().id, "", state.elecRoom)
+                            }
+                        )
+                    }
+                    if (state.loadingElecBuildings) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp, color = p.accent)
+                    } else if (liveBuildingsForArea.isNotEmpty()) {
+                        Text(
+                            text = "实时楼栋(${liveBuildingsForArea.size})",
+                            fontSize = 11.sp,
+                            color = p.ok,
+                            style = TabularStyle
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -369,9 +394,8 @@ fun ElectricityScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     buildings.forEach { b ->
-                        val shortName = b.name.removePrefix("沙河校区")
                         FilterChip(
-                            label = shortName,
+                            label = b.shortLabel,
                             selected = selectedBuilding.id == b.id,
                             onClick = { vm.updateDormSelection(state.elecAreaId, b.id, "", state.elecRoom) }
                         )
@@ -405,7 +429,7 @@ fun ElectricityScreen(
                 OutlinedTextField(
                     value = state.elecRoom,
                     onValueChange = { vm.updateDormSelection(state.elecAreaId, selectedBuilding.id, state.elecFloor, it) },
-                    label = { Text("宿舍房间号（如 512 / 308）") },
+                    label = { Text("宿舍房间号（如 203 / 512）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

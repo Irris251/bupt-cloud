@@ -217,8 +217,13 @@ data class DormBuilding(
     val id: String,
     val name: String,
     val areaId: Int, // 1 = 西土城, 2 = 沙河
-    val defaultFloors: List<String>
-)
+    val defaultFloors: List<String>,
+    val displayLabel: String = "",
+    val aliases: List<String> = emptyList()
+) {
+    val shortLabel: String
+        get() = displayLabel.ifBlank { name.removePrefix("沙河校区").trim() }
+}
 
 data class ElectricityInfo(
     val surplus: Double,
