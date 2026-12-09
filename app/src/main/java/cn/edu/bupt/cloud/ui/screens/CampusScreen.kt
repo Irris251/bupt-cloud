@@ -155,7 +155,7 @@ private fun ToolsHubScreen(state: AppUiState, vm: MainViewModel) {
         else -> "历年均分与考场时间安排"
     }
     val ucloudWebSubtitle = if (state.ucloudSession.username.isNotBlank()) {
-        "已写入统一认证 · 自动登录"
+        "可自动登录"
     } else {
         "ucloud.bupt.edu.cn 网页直达"
     }

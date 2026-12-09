@@ -15,6 +15,7 @@ object ElectricityClient {
 
     const val RECHARGE_URL = "https://app.bupt.edu.cn/buptdf/wap/default/chong"
     private const val ELEC_API_BASE = "https://app.bupt.edu.cn/buptdf/wap/default"
+    private const val CAS_LOGIN_URL = "https://auth.bupt.edu.cn/authserver/login"
 
     private val AUTH_ERROR_MARKERS = listOf("未登录", "请先登录", "登录失效", "登录过期", "用户信息已失效", "重新进入页面")
     private val NOT_FOUND_MARKERS = listOf("未找到", "不存在", "无数据")
@@ -73,9 +74,10 @@ object ElectricityClient {
     }
 
     /**
-     * Follows the real EAI -> CAS SSO chain:
-     * GET /buptdf/wap/default/chong -> /uc/wap/login -> /a_bupt/api/sso/cas -> auth.bupt.edu.cn/authserver/login
-     * then POSTs credentials back through /a_bupt/api/sso/cas so eai-sess & UUkey are properly authenticated.
+     * Mirrors Windy-Dance/campus-api's proven 2-step CAS -> EAI priming:
+     * 1) Authenticate directly against `https://auth.bupt.edu.cn/authserver/login` (establishes CASTGC).
+     * 2) GET `https://app.bupt.edu.cn/buptdf/wap/default/chong` following redirects so EAI exchanges
+     *    the CAS ticket via `/uc/wap/login` -> `/a_bupt/api/sso/cas` and issues `eai-sess` & `UUkey`.
      */
     private fun primeSession(username: String, password: String, force: Boolean = false): HostCookieJar {
         val u = username.trim()
@@ -86,35 +88,26 @@ object ElectricityClient {
         }
 
         val jar = HostCookieJar()
-        val entryResp = HttpClient.request(
-            url = RECHARGE_URL,
+        val casGet = HttpClient.request(
+            url = CAS_LOGIN_URL,
             followRedirects = true,
             cookieJar = jar,
-            maxHops = 12
+            maxHops = 10
         )
-
-        val landedOnApp = entryResp.finalUrl.contains("app.bupt.edu.cn/buptdf", ignoreCase = true) &&
-            !entryResp.finalUrl.contains("login", ignoreCase = true)
-        if (landedOnApp && jar.cookiesForHost("app.bupt.edu.cn").isNotEmpty()) {
-            cachedUser = u
-            cachedJar = jar
-            return jar
+        if (casGet.code !in 200..299) {
+            throw IllegalStateException("统一认证登录页打开失败（HTTP ${casGet.code}）")
         }
 
-        if (entryResp.code !in 200..299) {
-            throw IllegalStateException("电费平台认证跳转失败（HTTP ${entryResp.code}）")
-        }
-
-        val execution = UcloudClient.extractExecution(entryResp.body)
+        val execution = UcloudClient.extractExecution(casGet.body)
         if (execution.isEmpty()) {
-            throw IllegalStateException("无法获取统一认证登录参数，请检查网络或使用下方「在线充值」")
+            throw IllegalStateException("无法获取统一认证登录参数，请检查网络或使用下方「网页端充值」")
         }
-        val captchaId = UcloudClient.extractCaptchaId(entryResp.body)
+        val captchaId = UcloudClient.extractCaptchaId(casGet.body)
         if (captchaId.isNotEmpty()) {
             throw IllegalStateException("统一认证触发图形验证码，请点击「在线充值」在网页端完成登录验证")
         }
 
-        val postUrl = entryResp.finalUrl.ifBlank { RECHARGE_URL }
+        val postUrl = casGet.finalUrl.ifBlank { CAS_LOGIN_URL }
         val params = LinkedHashMap<String, String>()
         params["username"] = u
         params["password"] = password
@@ -123,7 +116,7 @@ object ElectricityClient {
         params["execution"] = execution
         params["_eventId"] = "submit"
 
-        val postResp = HttpClient.request(
+        val casPost = HttpClient.request(
             url = postUrl,
             method = "POST",
             headers = mapOf(
@@ -133,11 +126,11 @@ object ElectricityClient {
             body = HttpClient.formEncode(params),
             followRedirects = true,
             cookieJar = jar,
-            maxHops = 12
+            maxHops = 10
         )
 
-        if (postResp.finalUrl.contains("authserver/login", ignoreCase = true)) {
-            val plain = UcloudClient.stripHtml(postResp.body)
+        if (casPost.finalUrl.contains("authserver/login", ignoreCase = true)) {
+            val plain = UcloudClient.stripHtml(casPost.body)
             val msg = when {
                 plain.contains("验证码") -> "统一认证需要图形验证码，请使用「在线充值」网页端登录"
                 plain.contains("用户名或密码") || plain.contains("账号或密码") ||
@@ -147,13 +140,38 @@ object ElectricityClient {
             throw IllegalStateException(msg)
         }
 
-        if (!postResp.finalUrl.contains("app.bupt.edu.cn/buptdf", ignoreCase = true)) {
-            HttpClient.request(
-                url = RECHARGE_URL,
-                followRedirects = true,
-                cookieJar = jar,
-                maxHops = 10
-            )
+        // Step 2: Prime app.bupt.edu.cn via real EAI redirect chain
+        val primeResp = HttpClient.request(
+            url = RECHARGE_URL,
+            followRedirects = true,
+            cookieJar = jar,
+            maxHops = 12
+        )
+        if (primeResp.finalUrl.contains("authserver/login", ignoreCase = true)) {
+            // If CAS asked to re-post with noAutoRedirect=1 & service=..., submit once more
+            val ex2 = UcloudClient.extractExecution(primeResp.body)
+            if (ex2.isNotEmpty() && UcloudClient.extractCaptchaId(primeResp.body).isEmpty()) {
+                val p2 = LinkedHashMap<String, String>()
+                p2["username"] = u
+                p2["password"] = password
+                p2["submit"] = "登录"
+                p2["type"] = "username_password"
+                p2["execution"] = ex2
+                p2["_eventId"] = "submit"
+                val url2 = primeResp.finalUrl
+                HttpClient.request(
+                    url = url2,
+                    method = "POST",
+                    headers = mapOf(
+                        "Content-Type" to "application/x-www-form-urlencoded",
+                        "Referer" to url2
+                    ),
+                    body = HttpClient.formEncode(p2),
+                    followRedirects = true,
+                    cookieJar = jar,
+                    maxHops = 12
+                )
+            }
         }
 
         cachedUser = u
@@ -302,8 +320,8 @@ object ElectricityClient {
         val allFloors = mutableListOf<Pair<String, String>>()
         for (i in 0 until floorsArr.length()) {
             val fObj = floorsArr.optJSONObject(i) ?: continue
-            val fname = fObj.optString("floorName").trim()
-            val fid = fObj.optString("floorId").trim()
+            val fname = firstNonBlank(fObj, "floorName", "floor_name")
+            val fid = firstNonBlank(fObj, "floorId", "floor_id").ifEmpty { fname }
             if (fid.isEmpty()) continue
             allFloors += fname to fid
             if (fname == targetFloorName || fname.replace("层", "") == targetFloorName.replace("层", "")) {
@@ -336,8 +354,9 @@ object ElectricityClient {
         var bestRoomNum = ""
         for (i in 0 until roomsArr.length()) {
             val rObj = roomsArr.optJSONObject(i) ?: continue
-            val rName = rObj.optString("dromName").trim()
-            val rNum = rObj.optString("dromNum").trim()
+            val rName = firstNonBlank(rObj, "dromName", "drom_name")
+            val rNum = firstNonBlank(rObj, "dromNum", "dromNumber", "dromId", "drom_num", "drom_id")
+                .ifEmpty { rName }
             val score = roomMatchScore(rName, rNum, roomStr)
             if (score > bestScore && rNum.isNotEmpty()) {
                 bestScore = score
@@ -376,6 +395,15 @@ object ElectricityClient {
             meterNumber = bestRoomNum
         )
         return info to jar
+    }
+
+    private fun firstNonBlank(obj: JSONObject, vararg keys: String): String {
+        for (k in keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue
+            val v = obj.opt(k)?.toString()?.trim().orEmpty()
+            if (v.isNotEmpty() && v != "null") return v
+        }
+        return ""
     }
 
     private fun decorateElectricityError(err: Throwable, areaId: Int): IllegalStateException {

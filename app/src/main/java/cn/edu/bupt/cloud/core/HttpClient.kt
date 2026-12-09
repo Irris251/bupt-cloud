@@ -36,14 +36,26 @@ class HostCookieJar {
         headers.forEach { (k, values) ->
             val key: String? = k
             if (key != null && key.equals("Set-Cookie", ignoreCase = true)) {
-                values.forEach { line ->
+                // Process deletions first and valid values second so header ordering cannot clobber fresh cookies
+                val parsed = values.mapNotNull { line ->
                     val kv = line.substringBefore(';').trim()
                     val idx = kv.indexOf('=')
-                    if (idx > 0) {
-                        val name = kv.substring(0, idx).trim()
-                        val value = kv.substring(idx + 1).trim()
-                        if (name.isNotEmpty()) cookies["$h|$name"] = value
-                    }
+                    if (idx <= 0) return@mapNotNull null
+                    val name = kv.substring(0, idx).trim()
+                    val value = kv.substring(idx + 1).trim()
+                    if (name.isEmpty()) return@mapNotNull null
+                    val lower = line.lowercase()
+                    val isDeletion = value.isEmpty() ||
+                        value.equals("deleted", ignoreCase = true) ||
+                        lower.contains("max-age=0") ||
+                        lower.contains("1970")
+                    Triple(name, value, isDeletion)
+                }
+                parsed.filter { it.third }.forEach { (name, _, _) ->
+                    cookies.remove("$h|$name")
+                }
+                parsed.filter { !it.third }.forEach { (name, value, _) ->
+                    cookies["$h|$name"] = value
                 }
             }
         }
