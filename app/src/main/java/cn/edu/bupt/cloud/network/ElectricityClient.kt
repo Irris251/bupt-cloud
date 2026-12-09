@@ -6,6 +6,7 @@ import cn.edu.bupt.cloud.domain.DormBuilding
 import cn.edu.bupt.cloud.domain.ElectricityInfo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Client for BUPT dormitory electricity query (`https://app.bupt.edu.cn/buptdf/wap/default`).
@@ -65,19 +66,36 @@ object ElectricityClient {
     @Volatile
     private var cachedJar: HostCookieJar? = null
 
+    private val liveAreaIds = ConcurrentHashMap<Int, String>() // 1=西土城, 2=沙河 -> live areaid from chong page
+    private val livePartsCache = ConcurrentHashMap<String, List<Pair<String, String>>>() // areaid -> (partmentId, partmentName)
+
     fun cachedCookiesForAppHost(): List<Pair<String, String>> =
         cachedJar?.cookiesForHost("app.bupt.edu.cn").orEmpty()
+
+    /**
+     * Adopts live `app.bupt.edu.cn` cookies from the embedded WebView so native queries
+     * immediately inherit browser sessions (even after manual captcha verification).
+     */
+    fun adoptWebViewCookies(username: String, cookieHeader: String) {
+        if (cookieHeader.isBlank()) return
+        val jar = cachedJar ?: HostCookieJar()
+        val lines = cookieHeader.split(';').map { it.trim() }.filter { it.contains('=') }
+        if (lines.isEmpty()) return
+        jar.absorb("app.bupt.edu.cn", mapOf("Set-Cookie" to lines))
+        if (username.isNotBlank()) cachedUser = username.trim()
+        cachedJar = jar
+    }
 
     fun clearSession() {
         cachedUser = ""
         cachedJar = null
+        liveAreaIds.clear()
+        livePartsCache.clear()
     }
 
     /**
-     * Mirrors Windy-Dance/campus-api's proven 2-step CAS -> EAI priming:
-     * 1) Authenticate directly against `https://auth.bupt.edu.cn/authserver/login` (establishes CASTGC).
-     * 2) GET `https://app.bupt.edu.cn/buptdf/wap/default/chong` following redirects so EAI exchanges
-     *    the CAS ticket via `/uc/wap/login` -> `/a_bupt/api/sso/cas` and issues `eai-sess` & `UUkey`.
+     * Mirrors Windy-Dance/campus-api's 2-step CAS -> EAI priming and parses live area IDs
+     * from the `/buptdf/wap/default/chong` HTML page.
      */
     private fun primeSession(username: String, password: String, force: Boolean = false): HostCookieJar {
         val u = username.trim()
@@ -140,17 +158,15 @@ object ElectricityClient {
             throw IllegalStateException(msg)
         }
 
-        // Step 2: Prime app.bupt.edu.cn via real EAI redirect chain
-        val primeResp = HttpClient.request(
+        var chongResp = HttpClient.request(
             url = RECHARGE_URL,
             followRedirects = true,
             cookieJar = jar,
             maxHops = 12
         )
-        if (primeResp.finalUrl.contains("authserver/login", ignoreCase = true)) {
-            // If CAS asked to re-post with noAutoRedirect=1 & service=..., submit once more
-            val ex2 = UcloudClient.extractExecution(primeResp.body)
-            if (ex2.isNotEmpty() && UcloudClient.extractCaptchaId(primeResp.body).isEmpty()) {
+        if (chongResp.finalUrl.contains("authserver/login", ignoreCase = true)) {
+            val ex2 = UcloudClient.extractExecution(chongResp.body)
+            if (ex2.isNotEmpty() && UcloudClient.extractCaptchaId(chongResp.body).isEmpty()) {
                 val p2 = LinkedHashMap<String, String>()
                 p2["username"] = u
                 p2["password"] = password
@@ -158,8 +174,8 @@ object ElectricityClient {
                 p2["type"] = "username_password"
                 p2["execution"] = ex2
                 p2["_eventId"] = "submit"
-                val url2 = primeResp.finalUrl
-                HttpClient.request(
+                val url2 = chongResp.finalUrl
+                chongResp = HttpClient.request(
                     url = url2,
                     method = "POST",
                     headers = mapOf(
@@ -174,9 +190,30 @@ object ElectricityClient {
             }
         }
 
+        parseAreaIdsFromHtml(chongResp.body).forEach { (k, v) -> liveAreaIds[k] = v }
+
         cachedUser = u
         cachedJar = jar
         return jar
+    }
+
+    internal fun parseAreaIdsFromHtml(html: String): Map<Int, String> {
+        if (html.isBlank()) return emptyMap()
+        val found = LinkedHashMap<Int, String>()
+        val optRegex = Regex(
+            """<option[^>]*value\s*=\s*["']([^"']+)["'][^>]*>(.*?)</option>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        optRegex.findAll(html).forEach { m ->
+            val value = m.groupValues[1].trim()
+            val label = m.groupValues[2].replace(Regex("""<[^>]+>"""), "").trim()
+            if (value.isEmpty() || label.isEmpty()) return@forEach
+            when {
+                label.contains("沙河") -> found[2] = value
+                label.contains("西土城") || label.contains("海淀") || label.contains("本部") -> found[1] = value
+            }
+        }
+        return found
     }
 
     private fun postApi(
@@ -184,7 +221,8 @@ object ElectricityClient {
         password: String,
         path: String,
         params: Map<String, String>,
-        retryOnAuthFail: Boolean = true
+        retryOnAuthFail: Boolean = true,
+        transientRetriesLeft: Int = 1
     ): Pair<Any, HostCookieJar> {
         val jar = primeSession(username, password, force = !retryOnAuthFail)
         val resp = HttpClient.request(
@@ -211,9 +249,9 @@ object ElectricityClient {
         if (isAuthRedirect) {
             if (retryOnAuthFail) {
                 clearSession()
-                return postApi(username, password, path, params, retryOnAuthFail = false)
+                return postApi(username, password, path, params, retryOnAuthFail = false, transientRetriesLeft = transientRetriesLeft)
             }
-            throw IllegalStateException("电费平台登录态已失效，请检查校园网/统一认证后重试")
+            throw IllegalStateException("电费平台登录态已失效，请检查校园网或统一认证后重试")
         }
 
         return try {
@@ -221,42 +259,97 @@ object ElectricityClient {
         } catch (e: AuthExpiredException) {
             if (retryOnAuthFail) {
                 clearSession()
-                return postApi(username, password, path, params, retryOnAuthFail = false)
+                return postApi(username, password, path, params, retryOnAuthFail = false, transientRetriesLeft = transientRetriesLeft)
             }
             throw IllegalStateException(e.message ?: "电费平台鉴权失败")
+        } catch (e: UpstreamConnectException) {
+            if (transientRetriesLeft > 0) {
+                try {
+                    Thread.sleep(450L)
+                } catch (_: InterruptedException) {
+                }
+                return postApi(
+                    username,
+                    password,
+                    path,
+                    params,
+                    retryOnAuthFail = retryOnAuthFail,
+                    transientRetriesLeft = transientRetriesLeft - 1
+                )
+            }
+            throw e
         }
     }
 
-    private fun resolveLivePartmentId(
+    private fun fetchLiveParts(
         username: String,
         password: String,
-        building: DormBuilding
-    ): String? {
+        areaIdStr: String
+    ): List<Pair<String, String>> {
+        livePartsCache[areaIdStr]?.let { if (it.isNotEmpty()) return it }
         return try {
             val (partsRaw, _) = postApi(
                 username,
                 password,
                 "/part",
-                mapOf("areaid" to building.areaId.toString())
+                mapOf("areaid" to areaIdStr),
+                transientRetriesLeft = 1
             )
-            val arr = partsRaw as? JSONArray ?: return null
-            val targetFull = building.name.trim()
-            val targetShort = targetFull.removePrefix("沙河校区").trim()
-            var fallbackMatch: String? = null
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val pid = o.optString("partmentId").trim()
-                val pname = o.optString("partmentName").trim()
-                if (pid.isEmpty()) continue
-                if (pid == building.id || pname == targetFull) return pid
-                if (pname.contains(targetShort) || targetShort.contains(pname.removePrefix("沙河校区"))) {
-                    fallbackMatch = pid
+            val parsed = parsePartItems(partsRaw)
+            if (parsed.isNotEmpty()) livePartsCache[areaIdStr] = parsed
+            parsed
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    internal fun parsePartItems(raw: Any): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        when (raw) {
+            is JSONArray -> {
+                for (i in 0 until raw.length()) {
+                    val o = raw.optJSONObject(i) ?: continue
+                    val pid = firstNonBlank(o, "partmentId", "partment_id", "id")
+                    val pname = firstNonBlank(o, "partmentName", "partment_name", "name").ifEmpty { pid }
+                    if (pid.isNotEmpty()) out += pid to pname
                 }
             }
-            fallbackMatch
-        } catch (_: Throwable) {
-            null
+            is JSONObject -> {
+                val keys = raw.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = raw.opt(k)
+                    when (v) {
+                        is JSONObject -> {
+                            val pid = firstNonBlank(v, "partmentId", "partment_id", "id").ifEmpty { k }
+                            val pname = firstNonBlank(v, "partmentName", "partment_name", "name").ifEmpty { pid }
+                            if (pid.isNotEmpty()) out += pid to pname
+                        }
+                        is String -> if (v.isNotBlank()) out += k to v.trim()
+                    }
+                }
+            }
         }
+        return out
+    }
+
+    internal fun matchLivePartmentId(
+        building: DormBuilding,
+        liveParts: List<Pair<String, String>>
+    ): String? {
+        if (liveParts.isEmpty()) return null
+        val targetFull = building.name.trim()
+        val targetShort = targetFull.removePrefix("沙河校区").trim()
+        val targetToken = Regex("""([A-Z]\d?|S\d+|学[一二三四五六七八九十百\d]+)楼?""").find(targetShort)?.value.orEmpty()
+
+        liveParts.firstOrNull { (pid, pname) -> pid == building.id || pname == targetFull }?.let { return it.first }
+        liveParts.firstOrNull { (_, pname) -> pname.removePrefix("沙河校区").trim() == targetShort }?.let { return it.first }
+        if (targetToken.isNotEmpty()) {
+            liveParts.firstOrNull { (_, pname) -> pname.contains(targetToken, ignoreCase = true) }?.let { return it.first }
+        }
+        return liveParts.firstOrNull { (_, pname) ->
+            pname.contains(targetShort, ignoreCase = true) || targetShort.contains(pname.removePrefix("沙河校区").trim(), ignoreCase = true)
+        }?.first
     }
 
     fun queryElectricity(
@@ -269,7 +362,10 @@ object ElectricityClient {
         val roomStr = roomInput.trim()
         require(roomStr.isNotEmpty()) { "请输入宿舍房间号（如 512 / 308）" }
 
-        val areaIdStr = building.areaId.toString()
+        // Ensure session primed so liveAreaIds from chong HTML are populated
+        primeSession(username, password)
+        val areaIdStr = liveAreaIds[building.areaId] ?: building.areaId.toString()
+
         val targetFloorName = if (explicitFloor.isNotBlank()) {
             val f = explicitFloor.trim()
             if (building.areaId == 2 && !f.endsWith("层") && f.all { it.isDigit() }) "${f}层" else f
@@ -279,65 +375,54 @@ object ElectricityClient {
                 ?: if (building.areaId == 2) "1层" else "1"
         }
 
-        // 1. Resolve floor list (fallback to live /part building ID if static ID fails)
-        var activePartmentId = building.id
-        var floorsArr = try {
-            postApi(
+        // 1. Resolve live partmentId from /part first so stale static IDs never break queries
+        val liveParts = fetchLiveParts(username, password, areaIdStr)
+        val activePartmentId = matchLivePartmentId(building, liveParts) ?: building.id
+
+        // 2. Resolve floorId via /floor (if /floor hits upstream code 7 on Shahe, try direct floorName fallback to /drom)
+        var resolvedFloorId = ""
+        var resolvedFloorName = targetFloorName
+        var floorErr: Throwable? = null
+        try {
+            val floorsRaw = postApi(
                 username,
                 password,
                 "/floor",
                 mapOf("partmentId" to activePartmentId, "areaid" to areaIdStr)
-            ).first as? JSONArray ?: JSONArray()
-        } catch (firstErr: Throwable) {
-            val liveId = resolveLivePartmentId(username, password, building)
-            if (liveId != null && liveId != activePartmentId) {
-                activePartmentId = liveId
-                postApi(
-                    username,
-                    password,
-                    "/floor",
-                    mapOf("partmentId" to activePartmentId, "areaid" to areaIdStr)
-                ).first as? JSONArray ?: JSONArray()
-            } else {
-                throw decorateElectricityError(firstErr, building.areaId)
+            ).first
+            val floorsArr = floorsRaw as? JSONArray ?: JSONArray()
+            val allFloors = mutableListOf<Pair<String, String>>()
+            for (i in 0 until floorsArr.length()) {
+                val fObj = floorsArr.optJSONObject(i) ?: continue
+                val fname = firstNonBlank(fObj, "floorName", "floor_name")
+                val fid = firstNonBlank(fObj, "floorId", "floor_id").ifEmpty { fname }
+                if (fid.isEmpty()) continue
+                allFloors += fname to fid
+                if (fname == targetFloorName || fname.replace("层", "") == targetFloorName.replace("层", "")) {
+                    resolvedFloorId = fid
+                    resolvedFloorName = fname
+                }
             }
-        }
-        if (floorsArr.length() == 0) {
-            val liveId = resolveLivePartmentId(username, password, building)
-            if (liveId != null && liveId != activePartmentId) {
-                activePartmentId = liveId
-                floorsArr = postApi(
-                    username,
-                    password,
-                    "/floor",
-                    mapOf("partmentId" to activePartmentId, "areaid" to areaIdStr)
-                ).first as? JSONArray ?: JSONArray()
+            if (resolvedFloorId.isEmpty() && allFloors.isNotEmpty()) {
+                resolvedFloorName = allFloors.first().first
+                resolvedFloorId = allFloors.first().second
+            }
+        } catch (e: Throwable) {
+            floorErr = e
+            if (building.areaId == 2) {
+                // On Shahe campus, floorId is commonly identical to floorName (e.g. "2层"); try direct /drom before failing
+                resolvedFloorId = targetFloorName
+                resolvedFloorName = targetFloorName
+            } else {
+                throw decorateElectricityError(e, building.areaId, areaIdStr, activePartmentId)
             }
         }
 
-        var resolvedFloorId = ""
-        var resolvedFloorName = targetFloorName
-        val allFloors = mutableListOf<Pair<String, String>>()
-        for (i in 0 until floorsArr.length()) {
-            val fObj = floorsArr.optJSONObject(i) ?: continue
-            val fname = firstNonBlank(fObj, "floorName", "floor_name")
-            val fid = firstNonBlank(fObj, "floorId", "floor_id").ifEmpty { fname }
-            if (fid.isEmpty()) continue
-            allFloors += fname to fid
-            if (fname == targetFloorName || fname.replace("层", "") == targetFloorName.replace("层", "")) {
-                resolvedFloorId = fid
-                resolvedFloorName = fname
-            }
-        }
-        if (resolvedFloorId.isEmpty() && allFloors.isNotEmpty()) {
-            resolvedFloorName = allFloors.first().first
-            resolvedFloorId = allFloors.first().second
-        }
         if (resolvedFloorId.isEmpty()) {
             throw IllegalStateException("未在「${building.name}」找到楼层「$targetFloorName」")
         }
 
-        // 2. Resolve room dromNum
+        // 3. Resolve room dromNum
         val (roomsRaw, _) = try {
             postApi(
                 username,
@@ -346,7 +431,8 @@ object ElectricityClient {
                 mapOf("partmentId" to activePartmentId, "floorId" to resolvedFloorId, "areaid" to areaIdStr)
             )
         } catch (e: Throwable) {
-            throw decorateElectricityError(e, building.areaId)
+            val primaryErr = if (floorErr != null && e is UpstreamConnectException) floorErr else e
+            throw decorateElectricityError(primaryErr, building.areaId, areaIdStr, activePartmentId)
         }
         val roomsArr = roomsRaw as? JSONArray ?: JSONArray()
         var bestScore = 0
@@ -368,7 +454,7 @@ object ElectricityClient {
             throw IllegalStateException("未在「${building.name} $resolvedFloorName」找到宿舍「$roomStr」，请核对楼层或房间号")
         }
 
-        // 3. Query electricity balance
+        // 4. Query electricity balance
         val (meterRaw, jar) = try {
             postApi(
                 username,
@@ -382,7 +468,7 @@ object ElectricityClient {
                 )
             )
         } catch (e: Throwable) {
-            throw decorateElectricityError(e, building.areaId)
+            throw decorateElectricityError(e, building.areaId, areaIdStr, activePartmentId)
         }
         val meterObj = meterRaw as? JSONObject
             ?: throw IllegalStateException("电费查询返回数据格式异常")
@@ -406,16 +492,33 @@ object ElectricityClient {
         return ""
     }
 
-    private fun decorateElectricityError(err: Throwable, areaId: Int): IllegalStateException {
+    private fun decorateElectricityError(
+        err: Throwable,
+        areaId: Int,
+        resolvedAreaId: String,
+        partmentId: String
+    ): IllegalStateException {
+        if (err is UpstreamConnectException) {
+            val campus = if (areaId == 2) "沙河" else "西土城"
+            return IllegalStateException(
+                "北邮电费平台连接${campus}电表后端超时（${err.path} 返回 ${err.rawCode}，areaid=$resolvedAreaId，楼栋=$partmentId）。" +
+                    "这通常是学校电费上游接口暂时不可用或维护中，可点击下方「打开官方网页端」确认或稍后重试。"
+            )
+        }
         val base = err.message ?: "电费查询失败"
         return if (areaId == 1 && !base.contains("西土城")) {
-            IllegalStateException("$base（注：西土城部分宿舍楼可能不兼容此接口，可点下方「网页端充值」查看）")
+            IllegalStateException("$base（西土城部分宿舍楼可能不兼容此接口，可点下方「打开官方网页端」查看）")
         } else {
             IllegalStateException(base)
         }
     }
 
     internal class AuthExpiredException(message: String) : IllegalStateException(message)
+    internal class UpstreamConnectException(
+        val path: String,
+        val rawCode: String,
+        message: String
+    ) : IllegalStateException(message)
 
     internal fun extractEnvelopeData(body: String, path: String): Any {
         val root = try {
@@ -435,6 +538,13 @@ object ElectricityClient {
             if (NOT_FOUND_MARKERS.any { msg.contains(it) }) {
                 throw IllegalStateException("未查询到对应宿舍电表：${msg.ifEmpty { status }}")
             }
+            if (status == "1" && (msg.startsWith("7") || msg.startsWith("28") || msg.startsWith("6"))) {
+                throw UpstreamConnectException(
+                    path = path,
+                    rawCode = "e=$status, m=$msg",
+                    message = "电费接口($path)上游电表服务器连接异常：$msg (code=$status)"
+                )
+            }
             val detail = when {
                 msg.isNotEmpty() && msg != status -> "$msg (code=$status)"
                 msg.isNotEmpty() -> "code=$msg"
@@ -449,8 +559,8 @@ object ElectricityClient {
         if (path == "/search" && data !is JSONObject) {
             throw IllegalStateException("电费查询 d.data 不是 JSON 对象")
         }
-        if (path != "/search" && data !is JSONArray) {
-            throw IllegalStateException("电费接口($path)的 d.data 不是 JSON 数组")
+        if (path != "/search" && data !is JSONArray && data !is JSONObject) {
+            throw IllegalStateException("电费接口($path)的 d.data 格式异常")
         }
         return data
     }

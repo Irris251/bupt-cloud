@@ -147,17 +147,17 @@ private fun ToolsHubScreen(state: AppUiState, vm: MainViewModel) {
 
     val campusLabel = if (state.campusId == "01") "西土城校区" else "沙河校区"
     val elecSubtitle = state.elecInfo?.let {
-        "余 ¥${"%.2f".format(it.surplus)} · ${it.room}"
-    } ?: if (state.elecRoom.isNotBlank()) "宿舍 ${state.elecRoom} · 查询/充值" else "余额查询与官方在线充值"
+        "余 ¥${"%.2f".format(it.surplus)}（${it.room}）"
+    } ?: if (state.elecRoom.isNotBlank()) "宿舍 ${state.elecRoom}" else "余额查询与在线充值"
     val examSubtitle = when {
         state.examItems.isNotEmpty() -> "${state.examItems.size} 场考试待考"
         state.scoreReport != null -> "已同步 ${state.scoreReport.courses.size} 门成绩"
-        else -> "历年均分与考场时间安排"
+        else -> "历年均分与考场安排"
     }
     val ucloudWebSubtitle = if (state.ucloudSession.username.isNotBlank()) {
         "可自动登录"
     } else {
-        "ucloud.bupt.edu.cn 网页直达"
+        "ucloud.bupt.edu.cn"
     }
 
     Column(
@@ -168,10 +168,7 @@ private fun ToolsHubScreen(state: AppUiState, vm: MainViewModel) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("工具", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.ink)
-            Text("北邮校园实用服务 · 纯本地运行", fontSize = 12.5.sp, color = p.ink3)
-        }
+        Text("工具", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.ink)
 
         // 2x2 MIUIX Bento Tool Grid
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -185,7 +182,7 @@ private fun ToolsHubScreen(state: AppUiState, vm: MainViewModel) {
                     iconTint = p.accent,
                     iconBg = p.accentSoft,
                     title = "空教室查询",
-                    subtitle = "$campusLabel · 课表联动",
+                    subtitle = "${campusLabel}实时空教室",
                     onClick = {
                         Haptics.medium(context, view)
                         vm.setActiveTool(ToolPage.CLASSROOMS)

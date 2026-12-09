@@ -2,6 +2,7 @@ package cn.edu.bupt.cloud.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,8 +65,20 @@ fun ElectricityScreen(
         var banner by remember { mutableStateOf<String?>(null) }
         val appCookies = remember { ElectricityClient.cachedCookiesForAppHost() }
 
+        fun closeRechargeWeb() {
+            val webCookie = try {
+                CookieManager.getInstance().getCookie("https://app.bupt.edu.cn").orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+            if (webCookie.isNotBlank()) {
+                ElectricityClient.adoptWebViewCookies(state.ucloudSession.username, webCookie)
+            }
+            showRechargeWeb = false
+        }
+
         BackHandler {
-            if (!controller.goBack()) showRechargeWeb = false
+            if (!controller.goBack()) closeRechargeWeb()
         }
 
         Column(
@@ -91,7 +104,7 @@ fun ElectricityScreen(
                             indication = null
                         ) {
                             Haptics.light(context, view)
-                            if (!controller.goBack()) showRechargeWeb = false
+                            if (!controller.goBack()) closeRechargeWeb()
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -234,7 +247,7 @@ fun ElectricityScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "${info.building} · ${info.room}",
+                                text = "${info.building} ${info.room}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = p.ink

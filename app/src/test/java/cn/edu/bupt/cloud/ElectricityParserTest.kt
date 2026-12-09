@@ -73,4 +73,27 @@ class ElectricityParserTest {
     fun detectsEai10013ExpiredEnvelope() {
         ElectricityClient.extractEnvelopeData("""{"e": 10013, "m": "用户信息已失效,请重新进入页面"}""", "/floor")
     }
+
+    @Test(expected = ElectricityClient.UpstreamConnectException::class)
+    fun classifiesUpstreamCurl7Error() {
+        ElectricityClient.extractEnvelopeData("""{"e": 1, "m": "7："}""", "/floor")
+    }
+
+    @Test
+    fun parsesLiveAreaIdsAndMatchesLivePartIds() {
+        val html = """
+            <select id="area">
+              <option value="1">西土城校区</option>
+              <option value="2">沙河校区</option>
+            </select>
+        """.trimIndent()
+        val areaMap = ElectricityClient.parseAreaIdsFromHtml(html)
+        assertEquals("1", areaMap[1])
+        assertEquals("2", areaMap[2])
+
+        val partsJson = """[{"partmentId":"uuid-d2","partmentName":"雁北园D2楼"}]"""
+        val parts = ElectricityClient.parsePartItems(org.json.JSONArray(partsJson))
+        val d2 = ElectricityClient.findBuilding("沙河校区雁北园D2楼", 2)
+        assertEquals("uuid-d2", ElectricityClient.matchLivePartmentId(d2, parts))
+    }
 }
