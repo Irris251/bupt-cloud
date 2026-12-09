@@ -59,20 +59,27 @@ fun ElectricityScreen(
     val view = LocalView.current
     var showRechargeWeb by remember { mutableStateOf(false) }
 
+    val isShahe = state.elecAreaId == 2
+    val rechargeUrl = ElectricityClient.rechargeUrlForArea(state.elecAreaId)
+
     if (showRechargeWeb) {
         val controller = rememberWebViewController()
         var progress by remember { mutableIntStateOf(0) }
         var banner by remember { mutableStateOf<String?>(null) }
-        val appCookies = remember { ElectricityClient.cachedCookiesForAppHost() }
+        val appCookies = remember(isShahe) {
+            if (isShahe) emptyList() else ElectricityClient.cachedCookiesForAppHost()
+        }
 
         fun closeRechargeWeb() {
-            val webCookie = try {
-                CookieManager.getInstance().getCookie("https://app.bupt.edu.cn").orEmpty()
-            } catch (_: Throwable) {
-                ""
-            }
-            if (webCookie.isNotBlank()) {
-                ElectricityClient.adoptWebViewCookies(state.ucloudSession.username, webCookie)
+            if (!isShahe) {
+                val webCookie = try {
+                    CookieManager.getInstance().getCookie("https://app.bupt.edu.cn").orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+                if (webCookie.isNotBlank()) {
+                    ElectricityClient.adoptWebViewCookies(state.ucloudSession.username, webCookie)
+                }
             }
             showRechargeWeb = false
         }
@@ -111,7 +118,7 @@ fun ElectricityScreen(
                     Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = p.ink, modifier = Modifier.size(18.dp))
                 }
                 Text(
-                    text = "宿舍电费在线充值",
+                    text = if (isShahe) "沙河宿舍电费在线充值" else "西土城宿舍电费在线充值",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = p.ink,
@@ -139,7 +146,7 @@ fun ElectricityScreen(
                         .background(p.surface)
                         .clickable {
                             Haptics.light(context, view)
-                            val target = controller.currentUrl().ifBlank { ElectricityClient.RECHARGE_URL }
+                            val target = controller.currentUrl().ifBlank { rechargeUrl }
                             try {
                                 context.startActivity(
                                     Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -171,13 +178,13 @@ fun ElectricityScreen(
                 }
             }
             EmbeddedAuthWebView(
-                url = ElectricityClient.RECHARGE_URL,
+                url = rechargeUrl,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 controller = controller,
-                casUsername = state.ucloudSession.username,
-                casPassword = state.ucloudSession.password,
-                preSyncCookies = if (appCookies.isNotEmpty()) mapOf("app.bupt.edu.cn" to appCookies) else emptyMap(),
-                enableAutoCasLogin = true,
+                casUsername = if (isShahe) "" else state.ucloudSession.username,
+                casPassword = if (isShahe) "" else state.ucloudSession.password,
+                preSyncCookies = if (!isShahe && appCookies.isNotEmpty()) mapOf("app.bupt.edu.cn" to appCookies) else emptyMap(),
+                enableAutoCasLogin = !isShahe,
                 onProgressChanged = { progress = it },
                 onStatusBanner = { banner = it }
             )
@@ -185,27 +192,15 @@ fun ElectricityScreen(
         return
     }
 
-    val liveBuildingsForArea = state.elecLiveBuildings[state.elecAreaId].orEmpty()
-    val buildings = remember(state.elecAreaId, liveBuildingsForArea) {
-        liveBuildingsForArea.ifEmpty { ElectricityClient.buildingsForArea(state.elecAreaId) }
-    }
-    val selectedBuilding = remember(state.elecBuildingId, state.elecAreaId, liveBuildingsForArea) {
-        ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId, liveBuildingsForArea)
-    }
-
-    LaunchedEffect(state.elecAreaId, state.ucloudSession.username) {
-        if (state.ucloudSession.username.isNotBlank()) {
-            vm.loadLiveDormBuildings(state.elecAreaId)
-        }
+    val buildings = remember(state.elecAreaId) { ElectricityClient.buildingsForArea(state.elecAreaId) }
+    val selectedBuilding = remember(state.elecBuildingId, state.elecAreaId) {
+        ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId)
     }
 
     LaunchedEffect(Unit) {
-        if (state.elecRoom.isNotBlank() &&
-            state.ucloudSession.username.isNotBlank() &&
-            !state.loadingElec &&
-            state.elecInfo == null &&
-            state.elecError.isEmpty()
-        ) {
+        val canAutoQuery = state.elecRoom.isNotBlank() &&
+            (state.elecAreaId == 2 || state.ucloudSession.username.isNotBlank())
+        if (canAutoQuery && !state.loadingElec && state.elecInfo == null && state.elecError.isEmpty()) {
             vm.queryElectricity()
         }
     }
@@ -254,19 +249,29 @@ fun ElectricityScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "${info.building} ${info.room}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = p.ink
                             )
+                            val metaLine = buildList {
+                                if (info.floor.isNotBlank()) add("楼层 ${info.floor}")
+                                if (info.meterStatus.isNotBlank()) add(info.meterStatus)
+                            }.joinToString("，").ifEmpty { "宿舍电表" }
                             Text(
-                                text = if (info.floor.isNotBlank()) "楼层 ${info.floor}" else "宿舍电表",
+                                text = metaLine,
                                 fontSize = 11.5.sp,
-                                color = p.ink3
+                                color = p.ink3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (info.isLowBalance) "余额不足" else "电量正常",
                             fontSize = 11.sp,
@@ -302,8 +307,12 @@ fun ElectricityScreen(
                                 color = p.ink,
                                 style = TabularStyle
                             )
+                            val priceAndDays = buildList {
+                                add("电价 ¥${"%.2f".format(info.price)}/度")
+                                if (info.preUseDay.isNotBlank()) add("预计可用 ${info.preUseDay} 天")
+                            }.joinToString("，")
                             Text(
-                                text = "电价 ¥${"%.2f".format(info.price)}/度",
+                                text = priceAndDays,
                                 fontSize = 11.sp,
                                 color = p.ink3,
                                 style = TabularStyle
@@ -340,7 +349,7 @@ fun ElectricityScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("去北邮电费平台在线充值")
+                        Text(if (isShahe) "去沙河公寓电费平台在线充值" else "去北邮电费平台在线充值")
                     }
                 }
             }
@@ -348,42 +357,34 @@ fun ElectricityScreen(
             // Dormitory selector & query card
             HairlineCard {
                 Text("选择宿舍楼与房间号", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                Text("自动记住上次查询的校区、楼栋与房间号，直连 app.bupt.edu.cn", fontSize = 11.5.sp, color = p.ink3)
+                Text(
+                    text = if (isShahe) {
+                        "自动记住上次查询配置，直连 shgyfk.bupt.edu.cn（免统一认证登录）"
+                    } else {
+                        "自动记住上次查询配置，直连 app.bupt.edu.cn"
+                    },
+                    fontSize = 11.5.sp,
+                    color = p.ink3
+                )
                 Spacer(Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            label = "沙河校区",
-                            selected = state.elecAreaId == 2,
-                            onClick = {
-                                val targetPool = state.elecLiveBuildings[2].orEmpty().ifEmpty { ElectricityClient.buildingsForArea(2) }
-                                vm.updateDormSelection(2, targetPool.first().id, "", state.elecRoom)
-                            }
-                        )
-                        FilterChip(
-                            label = "西土城校区",
-                            selected = state.elecAreaId == 1,
-                            onClick = {
-                                val targetPool = state.elecLiveBuildings[1].orEmpty().ifEmpty { ElectricityClient.buildingsForArea(1) }
-                                vm.updateDormSelection(1, targetPool.first().id, "", state.elecRoom)
-                            }
-                        )
-                    }
-                    if (state.loadingElecBuildings) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp, color = p.accent)
-                    } else if (liveBuildingsForArea.isNotEmpty()) {
-                        Text(
-                            text = "实时楼栋(${liveBuildingsForArea.size})",
-                            fontSize = 11.sp,
-                            color = p.ok,
-                            style = TabularStyle
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        label = "沙河校区",
+                        selected = isShahe,
+                        onClick = {
+                            val first = ElectricityClient.buildingsForArea(2).first()
+                            vm.updateDormSelection(2, first.id, "", state.elecRoom)
+                        }
+                    )
+                    FilterChip(
+                        label = "西土城校区",
+                        selected = !isShahe,
+                        onClick = {
+                            val first = ElectricityClient.buildingsForArea(1).first()
+                            vm.updateDormSelection(1, first.id, "", state.elecRoom)
+                        }
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -466,12 +467,13 @@ fun ElectricityScreen(
             }
 
             if (state.elecError.isNotBlank()) {
+                val needsSettings = !isShahe && state.ucloudSession.username.isBlank()
                 EmptyNoteCard(
                     title = "电费查询未完成",
                     subtitle = state.elecError,
-                    actionLabel = if (state.ucloudSession.username.isBlank()) "去设置登录" else "打开官方网页端",
+                    actionLabel = if (needsSettings) "去设置登录" else "打开官方网页端",
                     onAction = {
-                        if (state.ucloudSession.username.isBlank()) {
+                        if (needsSettings) {
                             vm.setShowSettings(true)
                         } else {
                             showRechargeWeb = true

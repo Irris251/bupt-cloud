@@ -1,7 +1,6 @@
 package cn.edu.bupt.cloud
 
 import cn.edu.bupt.cloud.network.ElectricityClient
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,64 +10,118 @@ import org.junit.Test
 class ElectricityParserTest {
 
     @Test
-    fun mapsShaheRenamedBuildingsAndLegacyAliases() {
-        // 雁北园 1-6号楼 对应 原 A/B/C/D1/D2/E
-        val d2 = ElectricityClient.findBuilding("沙河校区雁北园D2楼", 2)
-        assertEquals("沙河校区雁北园5号楼", d2.id)
-        assertEquals("雁北5号楼(原D2)", d2.shortLabel)
+    fun mapsShaheBuildingIdsAndLegacyAliases() {
+        // 雁北园 1-6号楼 -> 001000001001001..006
+        val d2FromLegacy = ElectricityClient.findBuilding("沙河校区雁北园D2楼", 2)
+        assertEquals("001000001001005", d2FromLegacy.id)
+        assertEquals("雁北5号楼(原D2)", d2FromLegacy.shortLabel)
+
+        val d2FromNewName = ElectricityClient.findBuilding("沙河校区雁北园5号楼", 2)
+        assertEquals("001000001001005", d2FromNewName.id)
 
         val d1 = ElectricityClient.findBuilding("雁北D1", 2)
-        assertEquals("沙河校区雁北园4号楼", d1.id)
-        assertEquals("雁北4号楼(原D1)", d1.shortLabel)
+        assertEquals("001000001001004", d1.id)
 
-        val e = ElectricityClient.findBuilding("沙河校区雁北园E楼", 2)
-        assertEquals("沙河校区雁北园6号楼", e.id)
-
-        // 雁南园 1-5号楼 对应 原 S2/S3/S4/S5/S6
         val s2 = ElectricityClient.findBuilding("沙河校区雁南园S2楼", 2)
-        assertEquals("沙河校区雁南园1号楼", s2.id)
+        assertEquals("001000001002001", s2.id)
         assertEquals("雁南1号楼(原S2)", s2.shortLabel)
 
-        val s6 = ElectricityClient.findBuilding("雁南S6", 2)
-        assertEquals("沙河校区雁南园5号楼", s6.id)
-
-        // 雁西园
+        // 雁西园服务端非顺序 buildingID 映射校验
         val yx1 = ElectricityClient.findBuilding("沙河校区雁西园1号楼", 2)
-        assertEquals("雁西1号楼", yx1.shortLabel)
+        assertEquals("001000001003003", yx1.id)
+        assertEquals(9, yx1.defaultFloors.size)
+
+        val yx5 = ElectricityClient.findBuilding("沙河校区雁西园5号楼", 2)
+        assertEquals("001000001003001", yx5.id)
+        assertEquals(10, yx5.defaultFloors.size)
+
+        // 充值入口按校区分流
+        assertEquals("https://shgyfk.bupt.edu.cn/h5/bindroom", ElectricityClient.rechargeUrlForArea(2))
+        assertEquals("https://app.bupt.edu.cn/buptdf/wap/default/chong", ElectricityClient.rechargeUrlForArea(1))
     }
 
     @Test
-    fun matchesD2Room203AcrossAllLivePartNameVariants() {
-        val d2 = ElectricityClient.findBuilding("沙河校区雁北园D2楼", 2)
+    fun computesShaheSha256LoginSign() {
+        val sign = ElectricityClient.computeShaheLoginSign(1700000000L, "1234")
+        assertEquals(64, sign.length)
+        assertTrue(sign.all { it in '0'..'9' || it in 'a'..'f' })
+    }
 
-        val variants = listOf(
-            """[{"partmentId":"沙河校区雁北园5号楼","partmentName":"沙河校区雁北园5号楼"}]""" to "沙河校区雁北园5号楼",
-            """[{"partmentId":"uuid-yb5","partmentName":"雁北园5号楼"}]""" to "uuid-yb5",
-            """[{"partmentId":"uuid-yb5b","partmentName":"沙河雁北5号楼"}]""" to "uuid-yb5b",
-            """[{"partmentId":"uuid-d2","partmentName":"沙河校区雁北园D2楼"}]""" to "uuid-d2"
+    @Test
+    fun parsesShaheMeterStatusPickingElectricMeter() {
+        val raw = JSONObject(
+            """
+            {
+              "msg": "success",
+              "code": 0,
+              "data": [
+                {
+                  "meterID": 999,
+                  "comAddress": "W001",
+                  "type": "水表",
+                  "leftMoney": "12.00"
+                },
+                {
+                  "meterID": 1560,
+                  "comAddress": "190815001331",
+                  "piplineName": "雁北园5号楼203",
+                  "type": "电表",
+                  "meterData": "7157.1000",
+                  "leftMoney": "46.38",
+                  "preUseDay": "17.7",
+                  "meterStatus": "合闸-",
+                  "updateDateTime": "2026-12-09 13:36:06",
+                  "price": "0.4800",
+                  "buildingName": "203"
+                }
+              ]
+            }
+            """.trimIndent()
         )
-        for ((json, expectedId) in variants) {
-            val parts = ElectricityClient.parsePartItems(JSONArray(json))
-            assertEquals(expectedId, ElectricityClient.matchLivePartmentId(d2, parts))
-        }
+        val info = ElectricityClient.parseShaheMeterInfo(raw, "雁北5号楼(原D2)", "2层", "203")
+        assertEquals(46.38, info.surplus, 1e-4)
+        assertEquals(0.48, info.price, 1e-4)
+        assertEquals(96.625, info.remainingKwh, 1e-2)
+        assertEquals(7157.1, info.totalConsumedKwh!!, 1e-4)
+        assertEquals("190815001331", info.meterNumber)
+        assertEquals("合闸", info.meterStatus)
+        assertEquals("17.7", info.preUseDay)
+        assertFalse(info.isLowBalance)
 
-        val candidates = ElectricityClient.buildCandidatePartmentIds(d2, emptyList())
-        assertTrue(candidates.contains("沙河校区雁北园5号楼"))
-        assertTrue(candidates.contains("雁北园5号楼"))
-        assertTrue(candidates.contains("沙河校区雁北园D2楼"))
+        // 欠费/负余额场景
+        val negRaw = JSONObject(
+            """
+            {
+              "code": 0,
+              "data": [
+                {
+                  "type": "电表",
+                  "leftMoney": "-1.93",
+                  "price": "0.4800",
+                  "meterStatus": "保电-余额低于阀值(报警)",
+                  "buildingName": "1001"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val negInfo = ElectricityClient.parseShaheMeterInfo(negRaw, "雁西5号楼", "十层", "1001")
+        assertEquals(-1.93, negInfo.surplus, 1e-4)
+        assertTrue(negInfo.isLowBalance)
     }
 
     @Test
     fun infersAndNormalizesFloorNamesForShaheAndXitucheng() {
-        val yb5 = ElectricityClient.findBuilding("沙河校区雁北园5号楼", 2)
+        val yb5 = ElectricityClient.findBuilding("001000001001005", 2)
         assertEquals("2层", ElectricityClient.inferFloorName("203", yb5.defaultFloors, 2))
         assertEquals("5层", ElectricityClient.inferFloorName("512", yb5.defaultFloors, 2))
-        assertEquals("1层", ElectricityClient.inferFloorName("D2-101", yb5.defaultFloors, 2))
+
+        val yx5 = ElectricityClient.findBuilding("001000001003001", 2)
+        assertEquals("10层", ElectricityClient.inferFloorName("1001", yx5.defaultFloors, 2))
 
         assertEquals("2", ElectricityClient.normalizeFloorKey("2层"))
         assertEquals("2", ElectricityClient.normalizeFloorKey("二层"))
-        assertEquals("2", ElectricityClient.normalizeFloorKey("2楼"))
-        assertEquals("2", ElectricityClient.normalizeFloorKey("F2"))
+        assertEquals("10", ElectricityClient.normalizeFloorKey("十层"))
         assertEquals("-1", ElectricityClient.normalizeFloorKey("负一层"))
 
         val xue1 = ElectricityClient.findBuilding("学一楼", 1)
@@ -77,16 +130,15 @@ class ElectricityParserTest {
 
     @Test
     fun scoresRoomMatchesAvoidingFalseDigitSuffixMatches() {
-        assertEquals(4, ElectricityClient.roomMatchScore("203", "100203", "203"))
+        assertEquals(4, ElectricityClient.roomMatchScore("203", "001000001001005000002003", "203"))
         assertEquals(4, ElectricityClient.roomMatchScore("203室", "100203", "203"))
-        assertEquals(3, ElectricityClient.roomMatchScore("雁北5号楼203", "100203", "203"))
         assertEquals(3, ElectricityClient.roomMatchScore("D2-203", "100203", "203"))
         assertEquals(2, ElectricityClient.roomMatchScore("1203", "101203", "203"))
         assertEquals(0, ElectricityClient.roomMatchScore("408", "100408", "203"))
     }
 
     @Test
-    fun parsesEnvelopeAndElectricityBalance() {
+    fun parsesXituchengEnvelopeAndBalance() {
         val raw = """
             {
               "e": 0,
@@ -97,61 +149,23 @@ class ElectricityParserTest {
                   "price": "0.48",
                   "vTotal": "312.5",
                   "time": "2026-12-09 18:00:00",
-                  "parName": "沙河校区雁北园5号楼",
-                  "floorName": "2层"
+                  "parName": "学一楼",
+                  "floorName": "3"
                 }
               }
             }
         """.trimIndent()
-        val data = ElectricityClient.extractEnvelopeData(raw, "/search") as JSONObject
-        val info = ElectricityClient.parseElectricityInfo(
-            data = data,
-            building = "沙河校区雁北园5号楼",
-            floor = "2层",
-            room = "203",
-            meterNumber = "M203"
-        )
+        val data = ElectricityClient.extractXituchengEnvelopeData(raw, "/search") as JSONObject
+        val info = ElectricityClient.parseXituchengElectricityInfo(data, "学一楼", "3", "308", "M308")
         assertEquals(24.0, info.surplus, 1e-4)
         assertEquals(0.48, info.price, 1e-4)
         assertEquals(50.0, info.remainingKwh, 1e-2)
         assertEquals(312.5, info.totalConsumedKwh!!, 1e-4)
         assertFalse(info.isLowBalance)
-
-        val lowRaw = JSONObject("""{"surplus": "6.5", "price": "0.48"}""")
-        val lowInfo = ElectricityClient.parseElectricityInfo(lowRaw, "学一楼", "3", "308", "M308")
-        assertTrue(lowInfo.isLowBalance)
     }
 
     @Test(expected = ElectricityClient.AuthExpiredException::class)
-    fun detectsAuthExpiredEnvelope() {
-        ElectricityClient.extractEnvelopeData("""{"e": 1, "m": "登录失效，请先登录"}""", "/search")
-    }
-
-    @Test(expected = ElectricityClient.AuthExpiredException::class)
-    fun detectsEai10013ExpiredEnvelope() {
-        ElectricityClient.extractEnvelopeData("""{"e": 10013, "m": "用户信息已失效,请重新进入页面"}""", "/floor")
-    }
-
-    @Test(expected = ElectricityClient.UpstreamConnectException::class)
-    fun classifiesUpstreamCurl7Error() {
-        ElectricityClient.extractEnvelopeData("""{"e": 1, "m": "7："}""", "/floor")
-    }
-
-    @Test
-    fun parsesLiveAreaIdsAndAnnotatesDisplayLabels() {
-        val html = """
-            <select id="area">
-              <option value="1">西土城校区</option>
-              <option value="2">沙河校区</option>
-            </select>
-        """.trimIndent()
-        val areaMap = ElectricityClient.parseAreaIdsFromHtml(html)
-        assertEquals("1", areaMap[1])
-        assertEquals("2", areaMap[2])
-
-        assertEquals("雁北5号楼(原D2)", ElectricityClient.annotateDisplayLabel("沙河校区雁北园5号楼"))
-        assertEquals("雁北5号楼(原D2)", ElectricityClient.annotateDisplayLabel("沙河校区雁北园D2楼"))
-        assertEquals("雁南1号楼(原S2)", ElectricityClient.annotateDisplayLabel("沙河校区雁南园1号楼"))
-        assertEquals("雁西3号楼", ElectricityClient.annotateDisplayLabel("沙河校区雁西园3号楼"))
+    fun detectsXituchengAuthExpiredEnvelope() {
+        ElectricityClient.extractXituchengEnvelopeData("""{"e": 10013, "m": "用户信息已失效,请重新进入页面"}""", "/floor")
     }
 }

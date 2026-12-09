@@ -218,8 +218,7 @@ data class DormBuilding(
     val name: String,
     val areaId: Int, // 1 = 西土城, 2 = 沙河
     val defaultFloors: List<String>,
-    val displayLabel: String = "",
-    val aliases: List<String> = emptyList()
+    val displayLabel: String = ""
 ) {
     val shortLabel: String
         get() = displayLabel.ifBlank { name.removePrefix("沙河校区").trim() }
@@ -233,7 +232,9 @@ data class ElectricityInfo(
     val building: String,
     val floor: String,
     val room: String,
-    val meterNumber: String
+    val meterNumber: String,
+    val meterStatus: String = "",
+    val preUseDay: String = ""
 ) {
     val remainingKwh: Double
         get() = if (price <= 0.0) 0.0 else surplus / price
