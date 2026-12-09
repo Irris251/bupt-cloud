@@ -1,6 +1,7 @@
 package cn.edu.bupt.cloud.network
 
 import cn.edu.bupt.cloud.core.HostCookieJar
+import cn.edu.bupt.cloud.core.HttpBytesResponse
 import cn.edu.bupt.cloud.core.HttpClient
 import cn.edu.bupt.cloud.domain.UcloudAssignmentDetail
 import cn.edu.bupt.cloud.domain.UcloudAttachment
@@ -563,12 +564,29 @@ object UcloudClient {
         )
         val raw = payload.opt("data")
         val url = when (raw) {
-            is String -> raw
+            is String -> raw.trim()
             is JSONObject -> clean(raw.optString("previewUrl"))
+                .ifEmpty { clean(raw.optString("downloadUrl")) }
+                .ifEmpty { clean(raw.optString("url")) }
+                .ifEmpty { clean(raw.optString("fileUrl")) }
             else -> ""
         }
         if (url.isBlank()) throw IllegalStateException("未获取到该资源的预览链接")
         return session to url
+    }
+
+    fun downloadPreviewBytes(inSession: UcloudSession, url: String): Pair<UcloudSession, HttpBytesResponse> {
+        var session = inSession
+        val first = HttpClient.getBytes(url)
+        if (first.code in 200..299 && first.bytes.isNotEmpty()) {
+            return session to first
+        }
+        if (first.code == 401 || first.code == 403) {
+            session = ensureSession(session)
+            val second = HttpClient.getBytes(url, headers = authHeaders(session))
+            return session to second
+        }
+        return session to first
     }
 
     fun uploadAttachment(

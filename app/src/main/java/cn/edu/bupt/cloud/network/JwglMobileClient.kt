@@ -1,9 +1,12 @@
 package cn.edu.bupt.cloud.network
 
 import cn.edu.bupt.cloud.core.HttpClient
+import cn.edu.bupt.cloud.domain.CourseScore
 import cn.edu.bupt.cloud.domain.CourseSlot
 import cn.edu.bupt.cloud.domain.EmptyRoom
+import cn.edu.bupt.cloud.domain.ExamItem
 import cn.edu.bupt.cloud.domain.JwglCredentials
+import cn.edu.bupt.cloud.domain.ScoreReport
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -103,6 +106,48 @@ object JwglMobileClient {
             rooms = parseTodayClassroomsArray(payload.optJSONArray("data") ?: JSONArray())
         }
         return cur to rooms
+    }
+
+    fun fetchScoreReport(
+        creds: JwglCredentials,
+        forceRelogin: Boolean = false
+    ): Pair<JwglCredentials, ScoreReport> {
+        var cur = ensureAuth(creds, force = forceRelogin)
+        val payload = callEndpoint(cur, "POST", "/student/termGPA") { updated ->
+            cur = updated
+        }
+        return cur to parseScoreReport(payload)
+    }
+
+    fun fetchExamSchedule(
+        creds: JwglCredentials,
+        forceRelogin: Boolean = false
+    ): Pair<JwglCredentials, List<ExamItem>> {
+        var cur = ensureAuth(creds, force = forceRelogin)
+        var items: List<ExamItem> = emptyList()
+        var firstErr: Throwable? = null
+        try {
+            val payload = callEndpoint(cur, "GET", "/kaowu/getKsapcx") { updated ->
+                cur = updated
+            }
+            items = parseExamSchedule(payload.opt("data"))
+        } catch (e: Throwable) {
+            firstErr = e
+        }
+        if (items.isEmpty()) {
+            try {
+                val fallback = callEndpoint(cur, "GET", "/kaowu/findKcksapcx") { updated ->
+                    cur = updated
+                }
+                val fallbackItems = parseExamSchedule(fallback.opt("data"))
+                if (fallbackItems.isNotEmpty()) items = fallbackItems
+            } catch (_: Throwable) {
+                if (firstErr != null && firstErr.message?.contains("未授权访问") == true) {
+                    throw firstErr
+                }
+            }
+        }
+        return cur to items
     }
 
     private fun callEndpoint(
@@ -472,6 +517,95 @@ object JwglMobileClient {
             }
         }
         return "其他"
+    }
+
+    internal fun parseScoreReport(payload: JSONObject): ScoreReport {
+        val dataNode = payload.opt("data")
+        val reportObj = when (dataNode) {
+            is JSONArray -> dataNode.optJSONObject(0)
+            is JSONObject -> dataNode
+            else -> null
+        } ?: return ScoreReport(syncedAt = System.currentTimeMillis())
+
+        val studentId = cleanText(reportObj.optString("studentID"))
+        val avgScore = cleanText(reportObj.optString("pjcj")).toDoubleOrNull()
+        val arr = reportObj.optJSONArray("achievement") ?: JSONArray()
+        val list = mutableListOf<CourseScore>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = cleanText(o.optString("courseName"))
+            if (name.isEmpty()) continue
+            val credit = if (o.has("credit") && !o.isNull("credit")) {
+                cleanText(o.opt("credit")?.toString()).toDoubleOrNull()
+            } else null
+            val scoreId = cleanText(o.optString("cj0708id")).ifEmpty {
+                shortHash("$name|${cleanText(o.optString("curSemesterName"))}|$i")
+            }
+            list += CourseScore(
+                scoreId = scoreId,
+                courseName = name,
+                courseCode = cleanText(o.optString("kcbh")),
+                credit = credit,
+                attributes = cleanText(o.optString("curriculumAttributes")),
+                courseNature = cleanText(o.optString("courseNature")),
+                examNature = cleanText(o.optString("examinationNature")),
+                scoreText = cleanText(o.optString("fraction")),
+                scoreFlag = cleanText(o.optString("cjbs")),
+                semester = cleanText(o.optString("curSemesterName"))
+            )
+        }
+        return ScoreReport(
+            studentId = studentId,
+            averageScore = avgScore,
+            courses = list,
+            syncedAt = System.currentTimeMillis()
+        )
+    }
+
+    internal fun parseExamSchedule(dataNode: Any?): List<ExamItem> {
+        val objects = mutableListOf<JSONObject>()
+        when (dataNode) {
+            is JSONArray -> {
+                for (i in 0 until dataNode.length()) {
+                    dataNode.optJSONObject(i)?.let { objects += it }
+                }
+            }
+            is JSONObject -> objects += dataNode
+        }
+        val out = mutableListOf<ExamItem>()
+        val seen = HashSet<String>()
+        for (o in objects) {
+            val name = cleanText(o.optString("kcmc"))
+                .ifEmpty { cleanText(o.optString("courseName")) }
+                .ifEmpty { cleanText(o.optString("mc")) }
+            if (name.isEmpty()) continue
+            val time = cleanText(o.optString("kssj"))
+                .ifEmpty { cleanText(o.optString("examTime")) }
+                .ifEmpty { cleanText(o.optString("ksrq")) }
+            val place = cleanText(o.optString("jsmc"))
+                .ifEmpty { cleanText(o.optString("kcdd")) }
+                .ifEmpty { cleanText(o.optString("examPlace")) }
+                .ifEmpty { cleanText(o.optString("classroomName")) }
+            val seat = cleanText(o.optString("zwh"))
+                .ifEmpty { cleanText(o.optString("seatNo")) }
+            val cohort = cleanText(o.optString("kcbj"))
+                .ifEmpty { cleanText(o.optString("className")) }
+            val type = cleanText(o.optString("ksfs"))
+                .ifEmpty { cleanText(o.optString("examType")) }
+                .ifEmpty { cleanText(o.optString("kslx")) }
+            val key = "$name|$time|$place"
+            if (!seen.add(key)) continue
+            out += ExamItem(
+                id = shortHash(key),
+                courseName = name,
+                examTime = time,
+                location = place,
+                seatNo = seat,
+                classCohort = cohort,
+                examType = type
+            )
+        }
+        return out.sortedWith(compareBy({ it.examTime.isBlank() }, { it.examTime }))
     }
 
     private fun cleanText(s: String?): String =

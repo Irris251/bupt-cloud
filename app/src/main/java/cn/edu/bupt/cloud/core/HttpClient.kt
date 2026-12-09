@@ -61,6 +61,15 @@ class HostCookieJar {
             .filter { it.key.startsWith(prefix) }
             .joinToString("; ") { "${it.key.substring(prefix.length)}=${it.value}" }
     }
+
+    fun cookiesForHost(host: String): List<Pair<String, String>> {
+        val h = host.lowercase()
+        if (h.isEmpty()) return emptyList()
+        val prefix = "$h|"
+        return cookies.entries
+            .filter { it.key.startsWith(prefix) }
+            .map { it.key.substring(prefix.length) to it.value }
+    }
 }
 
 object HttpClient {

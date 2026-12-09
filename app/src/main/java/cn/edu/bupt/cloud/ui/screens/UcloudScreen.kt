@@ -48,6 +48,8 @@ import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
+import cn.edu.bupt.cloud.ui.components.ExpandableLocalAttachmentItem
+import cn.edu.bupt.cloud.ui.components.ExpandableRemoteAttachmentItem
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
@@ -374,21 +376,14 @@ fun AssignmentDetailDialog(
                             lineHeight = 20.sp
                         )
                         if (detail.attachments.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             detail.attachments.forEach { att ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(p.accentSoft)
-                                        .clickable { vm.openAttachmentPreview(att.resourceId) }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(att.name, fontSize = 12.sp, color = p.accent, modifier = Modifier.weight(1f))
-                                    Text("预览", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = p.accent)
-                                }
+                                ExpandableRemoteAttachmentItem(
+                                    attachment = att,
+                                    session = state.ucloudSession,
+                                    onSessionUpdated = vm::updateUcloudSession,
+                                    accentSoftBg = true
+                                )
                             }
                         }
                     }
@@ -410,8 +405,14 @@ fun AssignmentDetailDialog(
                             }
                             if (detail.submittedAttachments.isNotEmpty()) {
                                 Spacer(Modifier.height(6.dp))
+                                Text("已上传作业文件（点击展开查看原文）", fontSize = 11.5.sp, color = p.ink3)
                                 detail.submittedAttachments.forEach { att ->
-                                    Text("已交附件：${att.name}", fontSize = 12.sp, color = p.ink2)
+                                    ExpandableRemoteAttachmentItem(
+                                        attachment = att,
+                                        session = state.ucloudSession,
+                                        onSessionUpdated = vm::updateUcloudSession,
+                                        accentSoftBg = false
+                                    )
                                 }
                             }
                         }
@@ -432,35 +433,15 @@ fun AssignmentDetailDialog(
                         Spacer(Modifier.height(10.dp))
 
                         if (pendingFiles.isNotEmpty()) {
+                            Text("待上传附件（可展开核对原文件）", fontSize = 11.5.sp, color = p.ink3)
                             pendingFiles.forEachIndexed { idx, f ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 4.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(p.surfaceMuted)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "${f.fileName} (${formatBytes(f.sizeBytes)})",
-                                        fontSize = 12.sp,
-                                        color = p.ink,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        AppIcons.Close,
-                                        contentDescription = "移除",
-                                        tint = p.ink3,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable { pendingFiles.removeAt(idx) }
-                                    )
-                                }
+                                ExpandableLocalAttachmentItem(
+                                    file = f,
+                                    sizeLabel = formatBytes(f.sizeBytes),
+                                    onRemove = { pendingFiles.removeAt(idx) }
+                                )
                             }
+                            Spacer(Modifier.height(8.dp))
                         }
 
                         Row(

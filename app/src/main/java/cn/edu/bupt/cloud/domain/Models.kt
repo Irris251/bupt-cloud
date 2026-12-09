@@ -212,3 +212,57 @@ data class UcloudSession(
     val identity: String = "",
     val tokenAt: Long = 0L
 )
+
+data class DormBuilding(
+    val id: String,
+    val name: String,
+    val areaId: Int, // 1 = 西土城, 2 = 沙河
+    val defaultFloors: List<String>
+)
+
+data class ElectricityInfo(
+    val surplus: Double,
+    val price: Double,
+    val totalConsumedKwh: Double?,
+    val time: String,
+    val building: String,
+    val floor: String,
+    val room: String,
+    val meterNumber: String
+) {
+    val remainingKwh: Double
+        get() = if (price <= 0.0) 0.0 else surplus / price
+
+    val isLowBalance: Boolean
+        get() = surplus < 10.0
+}
+
+data class CourseScore(
+    val scoreId: String,
+    val courseName: String,
+    val courseCode: String = "",
+    val credit: Double? = null,
+    val attributes: String = "", // 必修 / 选修
+    val courseNature: String = "",
+    val examNature: String = "",
+    val scoreText: String = "",
+    val scoreFlag: String = "",
+    val semester: String = ""
+)
+
+data class ScoreReport(
+    val studentId: String = "",
+    val averageScore: Double? = null,
+    val courses: List<CourseScore> = emptyList(),
+    val syncedAt: Long = 0L
+)
+
+data class ExamItem(
+    val id: String,
+    val courseName: String,
+    val examTime: String = "",
+    val location: String = "",
+    val seatNo: String = "",
+    val classCohort: String = "",
+    val examType: String = ""
+)

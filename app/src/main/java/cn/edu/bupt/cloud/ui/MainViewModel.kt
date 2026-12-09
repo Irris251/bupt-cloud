@@ -11,13 +11,16 @@ import cn.edu.bupt.cloud.core.LocalDatabase
 import cn.edu.bupt.cloud.core.ReminderScheduler
 import cn.edu.bupt.cloud.core.SecureVault
 import cn.edu.bupt.cloud.domain.CourseSlot
+import cn.edu.bupt.cloud.domain.ElectricityInfo
 import cn.edu.bupt.cloud.domain.EmptyRoom
+import cn.edu.bupt.cloud.domain.ExamItem
 import cn.edu.bupt.cloud.domain.FreeGap
 import cn.edu.bupt.cloud.domain.JwglCredentials
 import cn.edu.bupt.cloud.domain.LocalEvent
 import cn.edu.bupt.cloud.domain.LocalTodo
 import cn.edu.bupt.cloud.domain.PendingUploadFile
 import cn.edu.bupt.cloud.domain.SchedulePlanner
+import cn.edu.bupt.cloud.domain.ScoreReport
 import cn.edu.bupt.cloud.domain.SignInLog
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
 import cn.edu.bupt.cloud.domain.TodoRecurrence
@@ -26,6 +29,7 @@ import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudSession
 import cn.edu.bupt.cloud.domain.UcloudTodo
 import cn.edu.bupt.cloud.network.CasLoginStepResult
+import cn.edu.bupt.cloud.network.ElectricityClient
 import cn.edu.bupt.cloud.network.JwglMobileClient
 import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.network.UcloudPendingCas
@@ -42,6 +46,8 @@ import java.time.LocalDate
 import java.util.UUID
 
 enum class MainTab { TODAY, TIMETABLE, UCLOUD, CAMPUS, PLANNER }
+
+enum class ToolPage { HUB, CLASSROOMS, ELECTRICITY, EXAMS, UCLOUD_WEB }
 
 sealed class PlannerEditorTarget {
     data class Todo(val initial: LocalTodo?, val defaultDate: String) : PlannerEditorTarget()
@@ -68,7 +74,8 @@ data class AppUiState(
     val selectedWeek: Int = 1,
     val syncingJwgl: Boolean = false,
 
-    // Empty Classrooms
+    // Empty Classrooms & Tools
+    val activeTool: ToolPage = ToolPage.HUB,
     val campusId: String = "04", // 04 Shahe, 01 Xitucheng
     val emptyRooms: List<EmptyRoom> = emptyList(),
     val selectedRoomSlots: Set<Int> = emptySet(),
@@ -78,6 +85,21 @@ data class AppUiState(
     val freeGapsToday: List<FreeGap> = emptyList(),
     val loadingRooms: Boolean = false,
     val roomsError: String = "",
+
+    // Dormitory Electricity
+    val elecAreaId: Int = 2,
+    val elecBuildingId: String = "沙河校区雁北园A楼",
+    val elecFloor: String = "",
+    val elecRoom: String = "",
+    val elecInfo: ElectricityInfo? = null,
+    val loadingElec: Boolean = false,
+    val elecError: String = "",
+
+    // Exam Scores & Schedule
+    val scoreReport: ScoreReport? = null,
+    val examItems: List<ExamItem> = emptyList(),
+    val loadingExams: Boolean = false,
+    val examError: String = "",
 
     // UCloud
     val ucloudTodos: List<UcloudTodo> = emptyList(),
@@ -139,6 +161,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val hapticsEnabled = db.getMeta("haptics_enabled", "1") != "0"
             Haptics.enabled = hapticsEnabled
 
+            val defaultElecArea = if (savedCampus == "01") 1 else 2
+            val elecAreaId = db.getMeta("elec_area_id").toIntOrNull()?.takeIf { it in 1..2 } ?: defaultElecArea
+            val savedElecBuilding = db.getMeta("elec_building_id").ifBlank {
+                ElectricityClient.buildingsForArea(elecAreaId).firstOrNull()?.id ?: "沙河校区雁北园A楼"
+            }
+            val savedElecFloor = db.getMeta("elec_floor")
+            val savedElecRoom = db.getMeta("elec_room")
+
             _state.update {
                 it.copy(
                     ready = true,
@@ -148,6 +178,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timetable = tt,
                     selectedWeek = curWeek,
                     campusId = savedCampus,
+                    elecAreaId = elecAreaId,
+                    elecBuildingId = savedElecBuilding,
+                    elecFloor = savedElecFloor,
+                    elecRoom = savedElecRoom,
                     freeGapsToday = gaps,
                     ucloudTodos = ucUndone,
                     ucloudSubmittedTodos = ucSubmitted,
@@ -160,7 +194,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectTab(tab: MainTab) = _state.update { it.copy(tab = tab) }
+    fun selectTab(tab: MainTab) = _state.update {
+        if (tab == MainTab.CAMPUS && it.tab == MainTab.CAMPUS) {
+            it.copy(tab = tab, activeTool = ToolPage.HUB)
+        } else {
+            it.copy(tab = tab)
+        }
+    }
+    fun setActiveTool(tool: ToolPage) = _state.update { it.copy(activeTool = tool) }
+    fun updateUcloudSession(session: UcloudSession) {
+        _state.update { it.copy(ucloudSession = session) }
+        viewModelScope.launch(Dispatchers.IO) { vault.saveUcloud(session) }
+    }
     fun setHapticsEnabled(enabled: Boolean) {
         Haptics.enabled = enabled
         _state.update { it.copy(hapticsEnabled = enabled) }
@@ -269,6 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 tab = MainTab.CAMPUS,
+                activeTool = ToolPage.CLASSROOMS,
                 campusId = inferredCampus,
                 selectedRoomSlots = nextSlots,
                 roomBuildingFilter = ""
@@ -732,10 +778,137 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearAllLocalData() {
         viewModelScope.launch(Dispatchers.IO) {
+            ElectricityClient.clearSession()
             vault.clearAll()
             db.clearAllTables()
             loadInitialData()
             toast("已清除所有本地账号凭据与缓存数据")
+        }
+    }
+
+    // ===================== Dormitory Electricity =====================
+
+    fun updateDormSelection(areaId: Int, buildingId: String, floor: String, room: String) {
+        _state.update {
+            it.copy(
+                elecAreaId = areaId,
+                elecBuildingId = buildingId,
+                elecFloor = floor,
+                elecRoom = room,
+                elecError = ""
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.setMeta("elec_area_id", areaId.toString())
+            db.setMeta("elec_building_id", buildingId)
+            db.setMeta("elec_floor", floor)
+            db.setMeta("elec_room", room)
+        }
+    }
+
+    fun queryElectricity() {
+        val st = _state.value
+        val u = st.ucloudSession.username.trim()
+        val p = st.ucloudSession.password
+        if (u.isEmpty() || p.isEmpty()) {
+            _state.update {
+                it.copy(loadingElec = false, elecError = "请先在设置中登录统一身份认证账号以查询宿舍电费")
+            }
+            return
+        }
+        val room = st.elecRoom.trim()
+        if (room.isEmpty()) {
+            _state.update { it.copy(elecError = "请输入宿舍房间号（如 512 / 308）") }
+            return
+        }
+        val building = ElectricityClient.findBuilding(st.elecBuildingId, st.elecAreaId)
+        viewModelScope.launch {
+            _state.update { it.copy(loadingElec = true, elecError = "") }
+            try {
+                val info = withContext(Dispatchers.IO) {
+                    db.setMeta("elec_area_id", st.elecAreaId.toString())
+                    db.setMeta("elec_building_id", building.id)
+                    db.setMeta("elec_floor", st.elecFloor)
+                    db.setMeta("elec_room", room)
+                    ElectricityClient.queryElectricity(u, p, building, room, st.elecFloor).first
+                }
+                _state.update {
+                    it.copy(
+                        loadingElec = false,
+                        elecInfo = info,
+                        elecError = ""
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        loadingElec = false,
+                        elecError = e.message ?: "电费查询失败，请检查网络或宿舍信息"
+                    )
+                }
+            }
+        }
+    }
+
+    // ===================== Exam Scores & Schedule =====================
+
+    fun fetchScoresAndExams(forceRelogin: Boolean = false) {
+        val creds = _state.value.jwglCreds
+        if (creds.username.isBlank() || creds.password.isBlank()) {
+            _state.update {
+                it.copy(loadingExams = false, examError = "请先在设置中登录教务系统以查询成绩与考试安排")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loadingExams = true, examError = "") }
+            try {
+                val (updatedCreds, report, exams) = withContext(Dispatchers.IO) {
+                    var activeCreds = creds
+                    var scoreReport: ScoreReport? = null
+                    var examList: List<ExamItem> = emptyList()
+                    var scoreErr: Throwable? = null
+                    var examErr: Throwable? = null
+
+                    try {
+                        val (c1, rep) = JwglMobileClient.fetchScoreReport(activeCreds, forceRelogin)
+                        activeCreds = c1
+                        scoreReport = rep
+                    } catch (e: Throwable) {
+                        scoreErr = e
+                    }
+
+                    try {
+                        val (c2, ex) = JwglMobileClient.fetchExamSchedule(activeCreds, false)
+                        activeCreds = c2
+                        examList = ex
+                    } catch (e: Throwable) {
+                        examErr = e
+                    }
+
+                    if (scoreReport == null && examList.isEmpty() && scoreErr != null && examErr != null) {
+                        throw scoreErr
+                    }
+                    vault.saveJwgl(activeCreds)
+                    Triple(activeCreds, scoreReport, examList)
+                }
+                _state.update {
+                    it.copy(
+                        loadingExams = false,
+                        jwglCreds = updatedCreds,
+                        scoreReport = report ?: it.scoreReport,
+                        examItems = exams,
+                        examError = ""
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        loadingExams = false,
+                        examError = e.message ?: "成绩与考试安排获取失败"
+                    )
+                }
+            }
         }
     }
 }

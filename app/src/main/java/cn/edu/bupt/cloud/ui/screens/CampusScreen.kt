@@ -1,13 +1,25 @@
 package cn.edu.bupt.cloud.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -18,24 +30,297 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.domain.EmptyRoom
 import cn.edu.bupt.cloud.domain.SchedulePlanner
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
+import cn.edu.bupt.cloud.ui.ToolPage
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
+import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 
 @Composable
 fun CampusScreen(state: AppUiState, vm: MainViewModel) {
-    val p = LocalCloudPalette.current
+    BackHandler(enabled = state.activeTool != ToolPage.HUB) {
+        vm.setActiveTool(ToolPage.HUB)
+    }
 
+    AnimatedContent(
+        targetState = state.activeTool,
+        transitionSpec = {
+            val enteringTool = targetState != ToolPage.HUB
+            val enterX = { fullWidth: Int -> if (enteringTool) fullWidth / 3 else -fullWidth / 5 }
+            val exitX = { fullWidth: Int -> if (enteringTool) -fullWidth / 5 else fullWidth / 3 }
+            (slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetX = enterX
+            ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
+                animationSpec = tween(160),
+                targetOffsetX = exitX
+            ) + fadeOut(tween(140)))
+        },
+        label = "toolsNavigation"
+    ) { page ->
+        when (page) {
+            ToolPage.HUB -> ToolsHubScreen(state = state, vm = vm)
+            ToolPage.CLASSROOMS -> EmptyClassroomsToolScreen(
+                state = state,
+                vm = vm,
+                onBack = { vm.setActiveTool(ToolPage.HUB) }
+            )
+            ToolPage.ELECTRICITY -> ElectricityScreen(
+                state = state,
+                vm = vm,
+                onBack = { vm.setActiveTool(ToolPage.HUB) }
+            )
+            ToolPage.EXAMS -> ExamScreen(
+                state = state,
+                vm = vm,
+                onBack = { vm.setActiveTool(ToolPage.HUB) }
+            )
+            ToolPage.UCLOUD_WEB -> UcloudWebScreen(
+                state = state,
+                vm = vm,
+                onBack = { vm.setActiveTool(ToolPage.HUB) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ToolSubHeader(
+    title: String,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surface)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        Haptics.light(context, view)
+                        onBack()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(AppIcons.ChevronLeft, contentDescription = "返回工具", tint = p.ink, modifier = Modifier.size(18.dp))
+            }
+            Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = p.ink)
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun ToolsHubScreen(state: AppUiState, vm: MainViewModel) {
+    val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    val campusLabel = if (state.campusId == "01") "西土城校区" else "沙河校区"
+    val elecSubtitle = state.elecInfo?.let {
+        "余 ¥${"%.2f".format(it.surplus)} · ${it.room}"
+    } ?: if (state.elecRoom.isNotBlank()) "宿舍 ${state.elecRoom} · 查询/充值" else "余额查询与官方在线充值"
+    val examSubtitle = when {
+        state.examItems.isNotEmpty() -> "${state.examItems.size} 场考试待考"
+        state.scoreReport != null -> "已同步 ${state.scoreReport.courses.size} 门成绩"
+        else -> "历年均分与考场时间安排"
+    }
+    val ucloudWebSubtitle = if (state.ucloudSession.username.isNotBlank()) {
+        "已写入统一认证 · 自动登录"
+    } else {
+        "ucloud.bupt.edu.cn 网页直达"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("工具", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.ink)
+            Text("北邮校园实用服务 · 纯本地运行", fontSize = 12.5.sp, color = p.ink3)
+        }
+
+        // 2x2 MIUIX Bento Tool Grid
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ToolTileCard(
+                    modifier = Modifier.weight(1f),
+                    icon = AppIcons.Campus,
+                    iconTint = p.accent,
+                    iconBg = p.accentSoft,
+                    title = "空教室查询",
+                    subtitle = "$campusLabel · 课表联动",
+                    onClick = {
+                        Haptics.medium(context, view)
+                        vm.setActiveTool(ToolPage.CLASSROOMS)
+                    }
+                )
+                ToolTileCard(
+                    modifier = Modifier.weight(1f),
+                    icon = AppIcons.FlashOn,
+                    iconTint = p.warn,
+                    iconBg = p.warnSoft,
+                    title = "宿舍电费",
+                    subtitle = elecSubtitle,
+                    onClick = {
+                        Haptics.medium(context, view)
+                        vm.setActiveTool(ToolPage.ELECTRICITY)
+                    }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ToolTileCard(
+                    modifier = Modifier.weight(1f),
+                    icon = AppIcons.Exam,
+                    iconTint = p.ok,
+                    iconBg = p.okSoft,
+                    title = "成绩与考试",
+                    subtitle = examSubtitle,
+                    onClick = {
+                        Haptics.medium(context, view)
+                        vm.setActiveTool(ToolPage.EXAMS)
+                    }
+                )
+                ToolTileCard(
+                    modifier = Modifier.weight(1f),
+                    icon = AppIcons.Globe,
+                    iconTint = p.accent,
+                    iconBg = p.accentSoft,
+                    title = "云邮网页版",
+                    subtitle = ucloudWebSubtitle,
+                    onClick = {
+                        Haptics.medium(context, view)
+                        vm.setActiveTool(ToolPage.UCLOUD_WEB)
+                    }
+                )
+            }
+        }
+
+        // Account status overview card
+        val jwglReady = state.jwglCreds.username.isNotBlank()
+        val casReady = state.ucloudSession.username.isNotBlank()
+        HairlineCard(
+            onClick = {
+                Haptics.light(context, view)
+                vm.setShowSettings(true)
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("服务鉴权状态", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Text(
+                        text = "移动教务：${if (jwglReady) "已配置（空教室 / 成绩考试）" else "未配置"}",
+                        fontSize = 11.5.sp,
+                        color = if (jwglReady) p.ink2 else p.warn
+                    )
+                    Text(
+                        text = "统一认证：${if (casReady) "已配置（宿舍电费 / 云邮网页）" else "未配置"}",
+                        fontSize = 11.5.sp,
+                        color = if (casReady) p.ink2 else p.warn
+                    )
+                }
+                Icon(AppIcons.ChevronRight, contentDescription = "前往设置", tint = p.ink3, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolTileCard(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val p = LocalCloudPalette.current
+    HairlineCard(modifier = modifier, onClick = onClick) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(21.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = p.ink3,
+                    maxLines = 2,
+                    lineHeight = 15.sp,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyClassroomsToolScreen(
+    state: AppUiState,
+    vm: MainViewModel,
+    onBack: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -43,7 +328,7 @@ fun CampusScreen(state: AppUiState, vm: MainViewModel) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("空教室", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
+        ToolSubHeader(title = "空教室查询", onBack = onBack)
         EmptyClassroomsPanel(state = state, vm = vm)
     }
 }

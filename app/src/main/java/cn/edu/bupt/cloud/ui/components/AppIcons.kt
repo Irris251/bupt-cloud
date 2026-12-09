@@ -248,4 +248,78 @@ object AppIcons {
             }
         }
     }
+
+    val Tools: ImageVector by lazy {
+        icon("Tools") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 4f); lineTo(10.5f, 4f); lineTo(10.5f, 10.5f); lineTo(4f, 10.5f); close()
+                moveTo(13.5f, 4f); lineTo(20f, 4f); lineTo(20f, 10.5f); lineTo(13.5f, 10.5f); close()
+                moveTo(4f, 13.5f); lineTo(10.5f, 13.5f); lineTo(10.5f, 20f); lineTo(4f, 20f); close()
+                moveTo(13.5f, 13.5f); lineTo(20f, 13.5f); lineTo(20f, 20f); lineTo(13.5f, 20f); close()
+            }
+        }
+    }
+
+    val Exam: ImageVector by lazy {
+        icon("Exam") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 3.5f); lineTo(15f, 3.5f); lineTo(19f, 7.5f); lineTo(19f, 20.5f); lineTo(6f, 20.5f); close()
+                moveTo(14.5f, 3.5f); lineTo(14.5f, 8f); lineTo(19f, 8f)
+                moveTo(9f, 11.5f); lineTo(15.5f, 11.5f)
+                moveTo(9f, 15.5f); lineTo(13.5f, 15.5f)
+            }
+        }
+    }
+
+    val Globe: ImageVector by lazy {
+        icon("Globe") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3f)
+                arcTo(9f, 9f, 0f, true, true, 11.99f, 3f)
+                moveTo(3.5f, 9f); lineTo(20.5f, 9f)
+                moveTo(3.5f, 15f); lineTo(20.5f, 15f)
+                moveTo(12f, 3f)
+                curveTo(14.8f, 6.2f, 14.8f, 17.8f, 12f, 21f)
+                moveTo(12f, 3f)
+                curveTo(9.2f, 6.2f, 9.2f, 17.8f, 12f, 21f)
+            }
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        icon("ChevronDown") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
+            }
+        }
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        icon("ChevronUp") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f)
+            }
+        }
+    }
+
+    val ExternalLink: ImageVector by lazy {
+        icon("ExternalLink") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f)
+                moveTo(20f, 4f); lineTo(11f, 13f)
+                moveTo(18f, 13.5f); lineTo(18f, 19.5f); lineTo(4.5f, 19.5f); lineTo(4.5f, 6f); lineTo(10.5f, 6f)
+            }
+        }
+    }
+
+    val FileDoc: ImageVector by lazy {
+        icon("FileDoc") {
+            path(stroke = stroke, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 3.5f); lineTo(14f, 3.5f); lineTo(18.5f, 8f); lineTo(18.5f, 20.5f); lineTo(6f, 20.5f); close()
+                moveTo(13.5f, 3.5f); lineTo(13.5f, 8.5f); lineTo(18.5f, 8.5f)
+                moveTo(9f, 13f); lineTo(15f, 13f)
+                moveTo(9f, 16.5f); lineTo(13.5f, 16.5f)
+            }
+        }
+    }
 }
