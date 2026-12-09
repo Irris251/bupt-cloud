@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -271,5 +272,38 @@ fun EmptyNoteCard(
                 FilterChip(label = actionLabel, selected = true, onClick = onAction)
             }
         }
+    }
+}
+
+@Composable
+fun MiuixSwitch(
+    checked: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalCloudPalette.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) p.accent else p.border,
+        label = "miuixSwitchTrack"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "miuixSwitchThumb"
+    )
+    Box(
+        modifier = modifier
+            .width(46.dp)
+            .height(26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(trackColor),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
     }
 }

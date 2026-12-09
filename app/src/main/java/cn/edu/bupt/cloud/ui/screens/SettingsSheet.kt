@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,8 @@ import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.HairlineCard
+import cn.edu.bupt.cloud.ui.components.Haptics
+import cn.edu.bupt.cloud.ui.components.MiuixSwitch
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import java.time.LocalDate
 
@@ -46,6 +50,8 @@ fun SettingsDialog(
     onClose: () -> Unit
 ) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
 
     var jwglUser by remember(state.jwglCreds.username) { mutableStateOf(state.jwglCreds.username) }
     var jwglPwd by remember(state.jwglCreds.password) { mutableStateOf(state.jwglCreds.password) }
@@ -178,7 +184,35 @@ fun SettingsDialog(
                     }
                 }
 
-                // 3. Local Backup & Privacy
+                // 3. Global Haptic Feedback Switch
+                HairlineCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                val next = !state.hapticsEnabled
+                                vm.setHapticsEnabled(next)
+                                if (next) Haptics.light(context, view)
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("全局震动反馈", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                            Text("控制底栏切换、课表滑动及操作提示的触感反馈", fontSize = 11.5.sp, color = p.ink3)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        MiuixSwitch(checked = state.hapticsEnabled)
+                    }
+                }
+
+                // 4. Local Backup & Privacy
                 HairlineCard {
                     Text("本地数据与隐私", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                     Spacer(Modifier.height(4.dp))

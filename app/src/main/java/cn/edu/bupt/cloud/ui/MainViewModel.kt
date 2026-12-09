@@ -29,6 +29,7 @@ import cn.edu.bupt.cloud.network.CasLoginStepResult
 import cn.edu.bupt.cloud.network.JwglMobileClient
 import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.network.UcloudPendingCas
+import cn.edu.bupt.cloud.ui.components.Haptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,7 @@ data class AppUiState(
     val tab: MainTab = MainTab.TODAY,
     val showScanner: Boolean = false,
     val showSettings: Boolean = false,
+    val hapticsEnabled: Boolean = true,
     val snackbarMessage: String? = null,
 
     // Auth / Sessions
@@ -134,10 +136,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val savedCampus = db.getMeta("default_campus").ifBlank {
                 if (tt.courses.isNotEmpty()) SchedulePlanner.inferDefaultCampus(tt.courses) else "04"
             }
+            val hapticsEnabled = db.getMeta("haptics_enabled", "1") != "0"
+            Haptics.enabled = hapticsEnabled
 
             _state.update {
                 it.copy(
                     ready = true,
+                    hapticsEnabled = hapticsEnabled,
                     jwglCreds = jwgl,
                     ucloudSession = ucloud,
                     timetable = tt,
@@ -156,6 +161,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: MainTab) = _state.update { it.copy(tab = tab) }
+    fun setHapticsEnabled(enabled: Boolean) {
+        Haptics.enabled = enabled
+        _state.update { it.copy(hapticsEnabled = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.setMeta("haptics_enabled", if (enabled) "1" else "0")
+        }
+    }
     fun setShowScanner(show: Boolean) = _state.update {
         it.copy(showScanner = show, lastSignInStatus = if (show) null else it.lastSignInStatus)
     }

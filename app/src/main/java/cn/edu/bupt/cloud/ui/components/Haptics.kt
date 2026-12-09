@@ -17,6 +17,9 @@ import android.view.View
  */
 object Haptics {
 
+    @Volatile
+    var enabled: Boolean = true
+
     @Suppress("DEPRECATION")
     private fun vibrator(context: Context): Vibrator? {
         return try {
@@ -37,6 +40,7 @@ object Haptics {
         view: View?,
         fallbackConst: Int
     ): Boolean {
+        if (!enabled) return false
         try {
             if (vib != null && vib.hasVibrator()) {
                 vib.vibrate(effect)
@@ -52,6 +56,7 @@ object Haptics {
     }
 
     fun light(context: Context, view: View? = null) {
+        if (!enabled) return
         val vib = vibrator(context)
         val effect = when {
             vib?.hasAmplitudeControl() == true ->
@@ -65,6 +70,7 @@ object Haptics {
     }
 
     fun medium(context: Context, view: View? = null) {
+        if (!enabled) return
         val vib = vibrator(context)
         val effect = if (vib?.hasAmplitudeControl() == true) {
             VibrationEffect.createOneShot(13L, 135)
@@ -75,6 +81,7 @@ object Haptics {
     }
 
     fun confirm(context: Context, view: View? = null) {
+        if (!enabled) return
         val vib = vibrator(context)
         val effect = if (vib?.hasAmplitudeControl() == true) {
             VibrationEffect.createWaveform(longArrayOf(0L, 10L, 42L, 13L), intArrayOf(0, 105, 0, 145), -1)
@@ -90,6 +97,7 @@ object Haptics {
     }
 
     fun reject(context: Context, view: View? = null) {
+        if (!enabled) return
         val vib = vibrator(context)
         val effect = if (vib?.hasAmplitudeControl() == true) {
             VibrationEffect.createWaveform(longArrayOf(0L, 12L, 38L, 10L), intArrayOf(0, 140, 0, 100), -1)
