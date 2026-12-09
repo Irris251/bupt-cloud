@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -176,6 +177,17 @@ fun ElectricityScreen(
         ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId)
     }
 
+    LaunchedEffect(Unit) {
+        if (state.elecRoom.isNotBlank() &&
+            state.ucloudSession.username.isNotBlank() &&
+            !state.loadingElec &&
+            state.elecInfo == null &&
+            state.elecError.isEmpty()
+        ) {
+            vm.queryElectricity()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -314,7 +326,7 @@ fun ElectricityScreen(
             // Dormitory selector & query card
             HairlineCard {
                 Text("选择宿舍楼与房间号", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                Text("通过统一身份认证直连 app.bupt.edu.cn，查询参数仅保存在本机", fontSize = 11.5.sp, color = p.ink3)
+                Text("自动记住上次查询的校区、楼栋与房间号，直连 app.bupt.edu.cn", fontSize = 11.5.sp, color = p.ink3)
                 Spacer(Modifier.height(10.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -68,4 +68,9 @@ class ElectricityParserTest {
     fun detectsAuthExpiredEnvelope() {
         ElectricityClient.extractEnvelopeData("""{"e": 1, "m": "登录失效，请先登录"}""", "/search")
     }
+
+    @Test(expected = ElectricityClient.AuthExpiredException::class)
+    fun detectsEai10013ExpiredEnvelope() {
+        ElectricityClient.extractEnvelopeData("""{"e": 10013, "m": "用户信息已失效,请重新进入页面"}""", "/floor")
+    }
 }

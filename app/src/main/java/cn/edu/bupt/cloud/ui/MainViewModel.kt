@@ -31,6 +31,7 @@ import cn.edu.bupt.cloud.domain.UcloudTodo
 import cn.edu.bupt.cloud.network.CasLoginStepResult
 import cn.edu.bupt.cloud.network.ElectricityClient
 import cn.edu.bupt.cloud.network.JwglMobileClient
+import cn.edu.bupt.cloud.network.JwglWebClient
 import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.network.UcloudPendingCas
 import cn.edu.bupt.cloud.ui.components.Haptics
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
@@ -98,6 +100,7 @@ data class AppUiState(
     // Exam Scores & Schedule
     val scoreReport: ScoreReport? = null,
     val examItems: List<ExamItem> = emptyList(),
+    val examScheduleNote: String = "",
     val loadingExams: Boolean = false,
     val examError: String = "",
 
@@ -168,6 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val savedElecFloor = db.getMeta("elec_floor")
             val savedElecRoom = db.getMeta("elec_room")
+            val savedElecInfo = decodeElectricityInfo(db.getMeta("elec_last_info"))
 
             _state.update {
                 it.copy(
@@ -182,6 +186,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     elecBuildingId = savedElecBuilding,
                     elecFloor = savedElecFloor,
                     elecRoom = savedElecRoom,
+                    elecInfo = savedElecInfo,
                     freeGapsToday = gaps,
                     ucloudTodos = ucUndone,
                     ucloudSubmittedTodos = ucSubmitted,
@@ -830,7 +835,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     db.setMeta("elec_building_id", building.id)
                     db.setMeta("elec_floor", st.elecFloor)
                     db.setMeta("elec_room", room)
-                    ElectricityClient.queryElectricity(u, p, building, room, st.elecFloor).first
+                    val fetched = ElectricityClient.queryElectricity(u, p, building, room, st.elecFloor).first
+                    db.setMeta("elec_last_info", encodeElectricityInfo(fetched))
+                    fetched
                 }
                 _state.update {
                     it.copy(
@@ -853,22 +860,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ===================== Exam Scores & Schedule =====================
 
     fun fetchScoresAndExams(forceRelogin: Boolean = false) {
-        val creds = _state.value.jwglCreds
+        val st = _state.value
+        val creds = st.jwglCreds
         if (creds.username.isBlank() || creds.password.isBlank()) {
             _state.update {
                 it.copy(loadingExams = false, examError = "请先在设置中登录教务系统以查询成绩与考试安排")
             }
             return
         }
+        val preferredSemester = st.timetable.semesterId
         viewModelScope.launch {
-            _state.update { it.copy(loadingExams = true, examError = "") }
+            _state.update { it.copy(loadingExams = true, examError = "", examScheduleNote = "") }
             try {
-                val (updatedCreds, report, exams) = withContext(Dispatchers.IO) {
+                val (updatedCreds, report, exams, scheduleNote) = withContext(Dispatchers.IO) {
                     var activeCreds = creds
                     var scoreReport: ScoreReport? = null
                     var examList: List<ExamItem> = emptyList()
                     var scoreErr: Throwable? = null
-                    var examErr: Throwable? = null
+                    var note = ""
 
                     try {
                         val (c1, rep) = JwglMobileClient.fetchScoreReport(activeCreds, forceRelogin)
@@ -878,19 +887,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         scoreErr = e
                     }
 
-                    try {
-                        val (c2, ex) = JwglMobileClient.fetchExamSchedule(activeCreds, false)
-                        activeCreds = c2
-                        examList = ex
-                    } catch (e: Throwable) {
-                        examErr = e
+                    val targetSem = preferredSemester.ifBlank {
+                        scoreReport?.courses?.mapNotNull { it.semester.ifBlank { null } }?.maxOrNull().orEmpty()
                     }
 
-                    if (scoreReport == null && examList.isEmpty() && scoreErr != null && examErr != null) {
+                    // 1. Try Mobile JWGL (jwglweixin.bupt.edu.cn)
+                    try {
+                        val (c2, ex) = JwglMobileClient.fetchExamSchedule(activeCreds, targetSem, false)
+                        activeCreds = c2
+                        examList = ex
+                    } catch (_: Throwable) {
+                    }
+
+                    // 2. Fallback to Qiangzhi Web JWGL (jwgl.bupt.edu.cn/jsxsd/xsks/xsksap_list)
+                    if (examList.isEmpty()) {
+                        try {
+                            examList = JwglWebClient.fetchExamSchedule(
+                                activeCreds.username,
+                                activeCreds.password,
+                                targetSem
+                            )
+                        } catch (webErr: Throwable) {
+                            val m = webErr.message.orEmpty()
+                            note = if (m.contains("timeout", true) || m.contains("Unable to resolve", true) ||
+                                m.contains("failed to connect", true) || m.contains("Connect", true)
+                            ) {
+                                "本科教务网（jwgl.bupt.edu.cn）需连接校园网或校内 VPN 才可直连查询考试安排"
+                            } else {
+                                "移动教务未返回考试安排；本科教务网查询提示：${m.ifBlank { "暂不可访问（校外请连校园网/VPN）" }}"
+                            }
+                        }
+                    }
+
+                    if (scoreReport == null && examList.isEmpty() && scoreErr != null) {
                         throw scoreErr
                     }
                     vault.saveJwgl(activeCreds)
-                    Triple(activeCreds, scoreReport, examList)
+                    Quad(activeCreds, scoreReport, examList, note)
                 }
                 _state.update {
                     it.copy(
@@ -898,6 +931,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         jwglCreds = updatedCreds,
                         scoreReport = report ?: it.scoreReport,
                         examItems = exams,
+                        examScheduleNote = scheduleNote,
                         examError = ""
                     )
                 }
@@ -909,6 +943,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    private fun encodeElectricityInfo(info: ElectricityInfo): String = JSONObject().apply {
+        put("surplus", info.surplus)
+        put("price", info.price)
+        if (info.totalConsumedKwh != null) put("totalConsumedKwh", info.totalConsumedKwh)
+        put("time", info.time)
+        put("building", info.building)
+        put("floor", info.floor)
+        put("room", info.room)
+        put("meterNumber", info.meterNumber)
+    }.toString()
+
+    private fun decodeElectricityInfo(raw: String): ElectricityInfo? {
+        if (raw.isBlank()) return null
+        return try {
+            val o = JSONObject(raw)
+            ElectricityInfo(
+                surplus = o.optDouble("surplus", 0.0),
+                price = o.optDouble("price", 0.48),
+                totalConsumedKwh = if (o.has("totalConsumedKwh") && !o.isNull("totalConsumedKwh")) {
+                    o.optDouble("totalConsumedKwh")
+                } else null,
+                time = o.optString("time"),
+                building = o.optString("building"),
+                floor = o.optString("floor"),
+                room = o.optString("room"),
+                meterNumber = o.optString("meterNumber")
+            )
+        } catch (_: Throwable) {
+            null
         }
     }
 }

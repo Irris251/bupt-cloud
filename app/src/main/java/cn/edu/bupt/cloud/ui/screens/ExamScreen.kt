@@ -146,7 +146,11 @@ fun ExamScreen(
             if (state.examItems.isEmpty()) {
                 EmptyNoteCard(
                     title = "当前暂无已公布的考试安排",
-                    subtitle = "教务系统仅在考试周临近时下发考场与时间，届时点击右上角同步即可查看"
+                    subtitle = state.examScheduleNote.ifBlank {
+                        "已同时查询移动教务与本科教务系统；若临近考试周可点击右上角同步刷新"
+                    },
+                    actionLabel = "重新同步",
+                    onAction = { vm.fetchScoresAndExams(forceRelogin = true) }
                 )
             } else {
                 LazyColumn(

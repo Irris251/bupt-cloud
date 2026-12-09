@@ -121,33 +121,63 @@ object JwglMobileClient {
 
     fun fetchExamSchedule(
         creds: JwglCredentials,
+        semesterId: String = "",
         forceRelogin: Boolean = false
     ): Pair<JwglCredentials, List<ExamItem>> {
         var cur = ensureAuth(creds, force = forceRelogin)
-        var items: List<ExamItem> = emptyList()
-        var firstErr: Throwable? = null
-        try {
-            val payload = callEndpoint(cur, "GET", "/kaowu/getKsapcx") { updated ->
-                cur = updated
-            }
-            items = parseExamSchedule(payload.opt("data"))
-        } catch (e: Throwable) {
-            firstErr = e
-        }
-        if (items.isEmpty()) {
+        val sem = semesterId.trim().ifBlank { JwglWebClient.inferCurrentSemester() }
+        val encodedSem = URLEncoder.encode(sem, "UTF-8")
+
+        val endpoints = listOf(
+            "GET" to "/kaowu/getKsapcx?xnxqid=$encodedSem",
+            "POST" to "/kaowu/getKsapcx?xnxqid=$encodedSem",
+            "GET" to "/kaowu/getKsapcx",
+            "POST" to "/kaowu/getKsapcx",
+            "GET" to "/kaowu/findKcksapcx?xnxqid=$encodedSem",
+            "GET" to "/kaowu/findKcksapcx"
+        )
+        for ((method, path) in endpoints) {
             try {
-                val fallback = callEndpoint(cur, "GET", "/kaowu/findKcksapcx") { updated ->
+                val payload = callEndpoint(cur, method, path) { updated ->
                     cur = updated
                 }
-                val fallbackItems = parseExamSchedule(fallback.opt("data"))
-                if (fallbackItems.isNotEmpty()) items = fallbackItems
+                val parsed = parseExamSchedule(payload.opt("data"))
+                if (parsed.isNotEmpty()) return cur to parsed
             } catch (_: Throwable) {
-                if (firstErr != null && firstErr.message?.contains("未授权访问") == true) {
-                    throw firstErr
-                }
             }
         }
-        return cur to items
+
+        // Try querying by available exam weeks from /kaowu/get_kszc
+        try {
+            val weeksPayload = callEndpoint(cur, "GET", "/kaowu/get_kszc") { updated ->
+                cur = updated
+            }
+            val weeksArr = weeksPayload.optJSONArray("data")
+            if (weeksArr != null && weeksArr.length() > 0) {
+                val collected = mutableListOf<ExamItem>()
+                val seen = HashSet<String>()
+                for (i in 0 until minOf(weeksArr.length(), 8)) {
+                    val wVal = cleanText(weeksArr.optJSONObject(i)?.optString("value"))
+                    if (wVal.isEmpty() || wVal == "0") continue
+                    val encW = URLEncoder.encode(wVal, "UTF-8")
+                    try {
+                        val p = callEndpoint(cur, "GET", "/kaowu/getKsapcx?xnxqid=$encodedSem&kszc=$encW") { updated ->
+                            cur = updated
+                        }
+                        parseExamSchedule(p.opt("data")).forEach { item ->
+                            if (seen.add(item.id)) collected += item
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (collected.isNotEmpty()) {
+                    return cur to collected.sortedWith(compareBy({ it.examTime.isBlank() }, { it.examTime }))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        return cur to emptyList()
     }
 
     private fun callEndpoint(
@@ -582,24 +612,34 @@ object JwglMobileClient {
             val time = cleanText(o.optString("kssj"))
                 .ifEmpty { cleanText(o.optString("examTime")) }
                 .ifEmpty { cleanText(o.optString("ksrq")) }
-            val place = cleanText(o.optString("jsmc"))
+            val place = cleanText(o.optString("ksdd"))
                 .ifEmpty { cleanText(o.optString("kcdd")) }
+                .ifEmpty { cleanText(o.optString("jsmc")) }
                 .ifEmpty { cleanText(o.optString("examPlace")) }
                 .ifEmpty { cleanText(o.optString("classroomName")) }
+            val campus = cleanText(o.optString("xqmc"))
+            val fullPlace = when {
+                place.isNotEmpty() && campus.isNotEmpty() && !place.contains(campus) -> "$campus · $place"
+                place.isNotEmpty() -> place
+                else -> campus
+            }
             val seat = cleanText(o.optString("zwh"))
+                .ifEmpty { cleanText(o.optString("qz")) }
                 .ifEmpty { cleanText(o.optString("seatNo")) }
-            val cohort = cleanText(o.optString("kcbj"))
+            val cohort = cleanText(o.optString("jxbmc"))
+                .ifEmpty { cleanText(o.optString("kcbj")) }
                 .ifEmpty { cleanText(o.optString("className")) }
-            val type = cleanText(o.optString("ksfs"))
+            val type = cleanText(o.optString("ksxz"))
+                .ifEmpty { cleanText(o.optString("ksfs")) }
                 .ifEmpty { cleanText(o.optString("examType")) }
                 .ifEmpty { cleanText(o.optString("kslx")) }
-            val key = "$name|$time|$place"
+            val key = "$name|$time|$fullPlace"
             if (!seen.add(key)) continue
             out += ExamItem(
                 id = shortHash(key),
                 courseName = name,
                 examTime = time,
-                location = place,
+                location = fullPlace,
                 seatNo = seat,
                 classCohort = cohort,
                 examType = type
