@@ -60,7 +60,9 @@ class LocalDatabase(context: Context) :
                 begin_time TEXT NOT NULL,
                 type INTEGER NOT NULL,
                 status INTEGER NOT NULL,
-                is_submitted INTEGER NOT NULL
+                is_submitted INTEGER NOT NULL,
+                submit_time TEXT NOT NULL DEFAULT '',
+                score TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -124,7 +126,16 @@ class LocalDatabase(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial version 1
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE ucloud_todos ADD COLUMN submit_time TEXT NOT NULL DEFAULT ''")
+            } catch (_: Throwable) {
+            }
+            try {
+                db.execSQL("ALTER TABLE ucloud_todos ADD COLUMN score TEXT NOT NULL DEFAULT ''")
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun getMeta(key: String, default: String = ""): String {
@@ -222,7 +233,7 @@ class LocalDatabase(context: Context) :
     fun loadUcloudTodos(): List<UcloudTodo> {
         val out = mutableListOf<UcloudTodo>()
         readableDatabase.rawQuery(
-            "SELECT activity_id,title,site_id,site_name,end_time,begin_time,type,status,is_submitted FROM ucloud_todos ORDER BY is_submitted ASC, CASE WHEN end_time = '' THEN 1 ELSE 0 END ASC, end_time ASC",
+            "SELECT activity_id,title,site_id,site_name,end_time,begin_time,type,status,is_submitted,submit_time,score FROM ucloud_todos ORDER BY is_submitted ASC, CASE WHEN end_time = '' THEN 1 ELSE 0 END ASC, end_time ASC",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -235,7 +246,9 @@ class LocalDatabase(context: Context) :
                     beginTime = c.getString(5),
                     type = c.getInt(6),
                     status = c.getInt(7),
-                    isSubmitted = c.getInt(8) == 1
+                    isSubmitted = c.getInt(8) == 1,
+                    submitTime = c.getString(9),
+                    score = c.getString(10)
                 )
             }
         }
@@ -258,6 +271,8 @@ class LocalDatabase(context: Context) :
                     put("type", item.type)
                     put("status", item.status)
                     put("is_submitted", if (item.isSubmitted) 1 else 0)
+                    put("submit_time", item.submitTime)
+                    put("score", item.score)
                 }
                 db.insert("ucloud_todos", null, cv)
             }
@@ -448,7 +463,7 @@ class LocalDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "bupt_cloud_local.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         private fun encodeSubtasks(list: List<SubTask>): String {
             val arr = JSONArray()

@@ -133,6 +133,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     private var roomsJob: Job? = null
+    private var ucloudSyncJob: Job? = null
+    private var submittedTodosJob: Job? = null
 
     init {
         loadInitialData()
@@ -481,13 +483,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncUcloudTodos() {
+    fun syncUcloudTodos(silent: Boolean = false) {
         val s = _state.value.ucloudSession
         if (s.username.isBlank() && s.accessToken.isBlank()) {
-            _state.update { it.copy(showSettings = true, snackbarMessage = "请先在设置中登录统一认证") }
+            if (!silent) {
+                _state.update { it.copy(showSettings = true, snackbarMessage = "请先在设置中登录统一认证") }
+            }
             return
         }
-        viewModelScope.launch {
+        ucloudSyncJob?.cancel()
+        submittedTodosJob?.cancel()
+        ucloudSyncJob = viewModelScope.launch {
             _state.update { it.copy(syncingUcloud = true) }
             try {
                 val (s2, todos, courses) = withContext(Dispatchers.IO) {
@@ -504,15 +510,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ucloudTodos = todos,
                         ucloudCourses = courses,
                         loadingSubmittedTodos = courses.isNotEmpty(),
-                        snackbarMessage = "云邮已同步（${todos.size} 项未完成）"
+                        snackbarMessage = if (silent) it.snackbarMessage else "云邮已同步（${todos.size} 项未完成）"
                     )
                 }
                 if (courses.isNotEmpty()) {
                     refreshSubmittedTodosAsync(s2, courses, todos)
                 }
             } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update {
-                    it.copy(syncingUcloud = false, loadingSubmittedTodos = false, snackbarMessage = e.message ?: "云邮同步失败")
+                    it.copy(
+                        syncingUcloud = false,
+                        loadingSubmittedTodos = false,
+                        snackbarMessage = if (silent) it.snackbarMessage else (e.message ?: "云邮同步失败")
+                    )
                 }
             }
         }
@@ -523,7 +534,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         courses: List<UcloudCourse>,
         undoneTodos: List<UcloudTodo>
     ) {
-        viewModelScope.launch {
+        submittedTodosJob?.cancel()
+        submittedTodosJob = viewModelScope.launch {
             try {
                 val (s3, submitted) = withContext(Dispatchers.IO) {
                     val res = UcloudClient.fetchSubmittedHomeworks(session, courses)
@@ -538,7 +550,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         loadingSubmittedTodos = false
                     )
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update { it.copy(loadingSubmittedTodos = false) }
             }
         }
@@ -553,7 +566,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     vault.saveUcloud(res.first)
                     res
                 }
-                _state.update { it.copy(loadingDetail = false, ucloudSession = s2, activeDetail = detail) }
+                _state.update { cur ->
+                    val updatedSubmitted = if (detail.isSubmitted && (detail.score.isNotBlank() || detail.submitTime.isNotBlank())) {
+                        cur.ucloudSubmittedTodos.map { item ->
+                            if (item.activityId == assignmentId) {
+                                item.copy(
+                                    submitTime = detail.submitTime.ifBlank { item.submitTime },
+                                    score = detail.score.ifBlank { item.score }
+                                )
+                            } else item
+                        }
+                    } else cur.ucloudSubmittedTodos
+                    cur.copy(
+                        loadingDetail = false,
+                        ucloudSession = s2,
+                        activeDetail = detail,
+                        ucloudSubmittedTodos = updatedSubmitted
+                    )
+                }
             } catch (e: Throwable) {
                 _state.update {
                     it.copy(loadingDetail = false, snackbarMessage = e.message ?: "加载作业详情失败")

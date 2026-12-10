@@ -382,6 +382,50 @@ object UcloudClient {
         return Triple(session, todos, courses)
     }
 
+    internal fun parseHomeworkRecord(r: JSONObject, course: UcloudCourse): UcloudTodo? {
+        val aid = clean(r.optString("id")).ifEmpty { clean(r.optString("assignmentId")) }
+        if (aid.isEmpty()) return null
+        val submitTime = clean(r.optString("submitTime"))
+            .ifEmpty { clean(r.optString("commitTime")) }
+            .ifEmpty { clean(r.optString("submitDate")) }
+            .ifEmpty { clean(r.optString("studentSubmitTime")) }
+        val status = r.optInt("assignmentStatus", 99)
+        val submitted = submitTime.isNotEmpty() || status == 0 || status == 1
+        val score = extractScoreFromJson(r)
+        return UcloudTodo(
+            activityId = aid,
+            title = clean(r.optString("assignmentTitle"), "未命名作业"),
+            siteId = course.siteId,
+            siteName = course.siteName,
+            endTime = clean(r.optString("assignmentEndTime")),
+            beginTime = clean(r.optString("assignmentBeginTime")),
+            type = 3,
+            status = status,
+            isSubmitted = submitted,
+            submitTime = submitTime,
+            score = score
+        )
+    }
+
+    internal fun extractScoreFromJson(obj: JSONObject): String {
+        val keys = listOf("assignmentScore", "score", "studentScore", "finalScore", "stuScore", "grade")
+        for (k in keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue
+            val v = clean(obj.opt(k)?.toString())
+            if (v.isEmpty() || v == "-1" || v == "-1.0" || v == "-1.00") continue
+            return normalizeScoreDisplay(v)
+        }
+        return ""
+    }
+
+    internal fun normalizeScoreDisplay(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return ""
+        val d = s.toDoubleOrNull() ?: return s
+        if (d < 0.0) return ""
+        return if (d == d.toLong().toDouble()) d.toLong().toString() else s.trimEnd('0').trimEnd('.')
+    }
+
     fun fetchCourseHomeworks(inSession: UcloudSession, course: UcloudCourse): Pair<UcloudSession, List<UcloudTodo>> {
         var session = ensureSession(inSession)
         val uid = session.userInfoId.ifEmpty { session.userId }
@@ -397,22 +441,7 @@ object UcloudClient {
         val out = mutableListOf<UcloudTodo>()
         for (i in 0 until recs.length()) {
             val r = recs.optJSONObject(i) ?: continue
-            val aid = clean(r.optString("id")).ifEmpty { clean(r.optString("assignmentId")) }
-            if (aid.isEmpty()) continue
-            val submitTime = clean(r.optString("submitTime"))
-            val status = r.optInt("assignmentStatus", 99)
-            val submitted = submitTime.isNotEmpty() || status == 0 || status == 1
-            out += UcloudTodo(
-                activityId = aid,
-                title = clean(r.optString("assignmentTitle"), "未命名作业"),
-                siteId = course.siteId,
-                siteName = course.siteName,
-                endTime = clean(r.optString("assignmentEndTime")),
-                beginTime = clean(r.optString("assignmentBeginTime")),
-                type = 3,
-                status = status,
-                isSubmitted = submitted
-            )
+            parseHomeworkRecord(r, course)?.let { out += it }
         }
         val sorted = out.sortedWith(compareBy({ it.isSubmitted }, { it.endTime.isBlank() }, { it.endTime }))
         return session to sorted
@@ -442,23 +471,8 @@ object UcloudClient {
                         val list = mutableListOf<UcloudTodo>()
                         for (i in 0 until recs.length()) {
                             val r = recs.optJSONObject(i) ?: continue
-                            val aid = clean(r.optString("id")).ifEmpty { clean(r.optString("assignmentId")) }
-                            if (aid.isEmpty()) continue
-                            val submitTime = clean(r.optString("submitTime"))
-                            val status = r.optInt("assignmentStatus", 99)
-                            val submitted = submitTime.isNotEmpty() || status == 0 || status == 1
-                            if (!submitted) continue
-                            list += UcloudTodo(
-                                activityId = aid,
-                                title = clean(r.optString("assignmentTitle"), "未命名作业"),
-                                siteId = course.siteId,
-                                siteName = course.siteName,
-                                endTime = clean(r.optString("assignmentEndTime")),
-                                beginTime = clean(r.optString("assignmentBeginTime")),
-                                type = 3,
-                                status = status,
-                                isSubmitted = true
-                            )
+                            val item = parseHomeworkRecord(r, course) ?: continue
+                            if (item.isSubmitted) list += item
                         }
                         list
                     } catch (_: Throwable) {
@@ -466,7 +480,37 @@ object UcloudClient {
                     }
                 }
             }
-            futures.flatMap { it.get() }
+            val rawUnique = futures.flatMap { it.get() }.distinctBy { it.activityId }
+
+            // Enrich submitted items missing submitTime or score via /ykt-site/work/submit-view
+            val enrichFutures = rawUnique.map { item ->
+                if (item.submitTime.isNotBlank() && item.score.isNotBlank()) {
+                    pool.submit<UcloudTodo> { item }
+                } else {
+                    pool.submit<UcloudTodo> {
+                        try {
+                            val subPayload = callApi(
+                                session,
+                                "GET",
+                                "/ykt-site/work/submit-view?assignmentId=${URLEncoder.encode(item.activityId, "UTF-8")}",
+                                onRefresh = {}
+                            )
+                            val sd = subPayload.optJSONObject("data") ?: return@submit item
+                            val enrichedTime = item.submitTime.ifBlank {
+                                clean(sd.optString("submitTime"))
+                                    .ifEmpty { clean(sd.optString("commitTime")) }
+                                    .ifEmpty { clean(sd.optString("updateTime")) }
+                                    .ifEmpty { clean(sd.optString("createTime")) }
+                            }
+                            val enrichedScore = item.score.ifBlank { extractScoreFromJson(sd) }
+                            item.copy(submitTime = enrichedTime, score = enrichedScore)
+                        } catch (_: Throwable) {
+                            item
+                        }
+                    }
+                }
+            }
+            enrichFutures.map { it.get() }
         } finally {
             pool.shutdown()
         }
@@ -510,6 +554,7 @@ object UcloudClient {
         var subContent = ""
         var score = ""
         var comment = ""
+        var submitTime = ""
         val subAttachments = mutableListOf<UcloudAttachment>()
         try {
             val subPayload = callApi(
@@ -526,8 +571,11 @@ object UcloudClient {
                 if (!emptySentinel && returnedId.isNotEmpty()) {
                     isSubmitted = true
                     subContent = stripHtml(sd.optString("assignmentContent"))
-                    score = clean(sd.optString("assignmentScore")).ifEmpty { clean(sd.optString("score")) }
-                    if (score == "-1") score = ""
+                    score = extractScoreFromJson(sd)
+                    submitTime = clean(sd.optString("submitTime"))
+                        .ifEmpty { clean(sd.optString("commitTime")) }
+                        .ifEmpty { clean(sd.optString("updateTime")) }
+                        .ifEmpty { clean(sd.optString("createTime")) }
                     comment = stripHtml(sd.optString("assignmentComment"))
                     val subIds = extractIdList(sd.optJSONArray("attachmentIds"))
                     if (subIds.isNotEmpty()) {
@@ -549,7 +597,8 @@ object UcloudClient {
             submittedContent = subContent,
             submittedAttachments = subAttachments,
             score = score,
-            teacherComment = comment
+            teacherComment = comment,
+            submitTime = submitTime
         )
         return session to detail
     }

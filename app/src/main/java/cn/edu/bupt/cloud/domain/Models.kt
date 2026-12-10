@@ -94,7 +94,7 @@ data class EmptyRoom(
                 }
             }
             spans += if (s == p) "${s}节" else "$s-${p}节"
-            return spans.joinToString(" · ")
+            return spans.joinToString(" / ")
         }
 }
 
@@ -112,7 +112,9 @@ data class UcloudTodo(
     val beginTime: String = "",
     val type: Int = 3, // 2=survey, 3=homework, 4=quiz
     val status: Int = 0,
-    val isSubmitted: Boolean = false
+    val isSubmitted: Boolean = false,
+    val submitTime: String = "",
+    val score: String = ""
 )
 
 data class UcloudCourse(
@@ -147,7 +149,8 @@ data class UcloudAssignmentDetail(
     val submittedContent: String,
     val submittedAttachments: List<UcloudAttachment>,
     val score: String,
-    val teacherComment: String
+    val teacherComment: String,
+    val submitTime: String = ""
 )
 
 data class SubTask(

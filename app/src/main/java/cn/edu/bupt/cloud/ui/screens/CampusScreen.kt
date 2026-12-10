@@ -2,11 +2,14 @@ package cn.edu.bupt.cloud.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -17,6 +20,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,12 +30,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -318,14 +329,27 @@ private fun EmptyClassroomsToolScreen(
     vm: MainViewModel,
     onBack: () -> Unit
 ) {
+    val p = LocalCloudPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ToolSubHeader(title = "空教室查询", onBack = onBack)
+        ToolSubHeader(
+            title = "空教室查询",
+            onBack = onBack,
+            trailing = if (state.loadingRooms) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = p.accent
+                    )
+                }
+            } else null
+        )
         EmptyClassroomsPanel(state = state, vm = vm)
     }
 }
@@ -333,10 +357,15 @@ private fun EmptyClassroomsToolScreen(
 @Composable
 private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    var filtersCollapsed by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
+    // 每次进入空教室页或切换校区时强制刷新一次今日实时空教室
     LaunchedEffect(state.jwglCreds.username, state.campusId) {
-        if (state.jwglCreds.username.isNotBlank() && state.emptyRooms.isEmpty() && !state.loadingRooms && state.roomsError.isEmpty()) {
-            vm.fetchEmptyClassrooms()
+        if (state.jwglCreds.username.isNotBlank()) {
+            vm.fetchEmptyClassrooms(targetCampus = state.campusId)
         }
     }
 
@@ -359,119 +388,196 @@ private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewMode
         )
     }
 
-    // Campus switcher + Refresh
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                label = "沙河校区",
-                selected = state.campusId == "04",
-                onClick = { vm.setCampus("04") }
-            )
-            FilterChip(
-                label = "西土城校区",
-                selected = state.campusId == "01",
-                onClick = { vm.setCampus("01") }
-            )
-        }
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(11.dp))
-                .background(p.surface)
-                .clickable(enabled = !state.loadingRooms) { vm.fetchEmptyClassrooms(forceRelogin = true) }
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (state.loadingRooms) {
-                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = p.accent)
-            } else {
-                Icon(AppIcons.Refresh, contentDescription = "刷新", tint = p.accent, modifier = Modifier.size(14.dp))
+    val listNestedScroll = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y < -12f && !filtersCollapsed) {
+                        filtersCollapsed = true
+                    } else if (
+                        available.y > 16f &&
+                        filtersCollapsed &&
+                        listState.firstVisibleItemIndex == 0 &&
+                        listState.firstVisibleItemScrollOffset == 0
+                    ) {
+                        filtersCollapsed = false
+                    }
+                }
+                return Offset.Zero
             }
-            Text("查询今日", fontSize = 12.sp, color = p.ink)
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (
+                    source == NestedScrollSource.UserInput &&
+                    available.y > 14f &&
+                    consumed.y == 0f &&
+                    filtersCollapsed &&
+                    listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset == 0
+                ) {
+                    filtersCollapsed = false
+                }
+                return Offset.Zero
+            }
         }
     }
 
-    // Timetable-linked free gap shortcuts
-    if (state.freeGapsToday.isNotEmpty()) {
+    // Collapsible upper filter section
+    AnimatedVisibility(
+        visible = !filtersCollapsed,
+        enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(180)),
+        exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(140))
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    label = "沙河校区",
+                    selected = state.campusId == "04",
+                    onClick = { vm.setCampus("04") }
+                )
+                FilterChip(
+                    label = "西土城校区",
+                    selected = state.campusId == "01",
+                    onClick = { vm.setCampus("01") }
+                )
+            }
+
+            // Timetable-linked free gap shortcuts
+            if (state.freeGapsToday.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.freeGapsToday.forEach { gap ->
+                        val active = state.selectedRoomSlots == gap.slots.toSet()
+                        FilterChip(
+                            label = gap.label,
+                            selected = active,
+                            onClick = { vm.applyFreeGap(gap) }
+                        )
+                    }
+                    if (state.selectedRoomSlots.isNotEmpty()) {
+                        FilterChip(
+                            label = "清空节次",
+                            selected = false,
+                            onClick = { state.selectedRoomSlots.toList().forEach { vm.toggleRoomSlot(it) } }
+                        )
+                    }
+                }
+            }
+
+            // Period 1-14 filter chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                (1..14).forEach { period ->
+                    FilterChip(
+                        label = "${period}节",
+                        selected = period in state.selectedRoomSlots,
+                        onClick = { vm.toggleRoomSlot(period) }
+                    )
+                }
+            }
+
+            // Building & Capacity filters
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    label = "全部楼栋",
+                    selected = state.roomBuildingFilter.isEmpty(),
+                    onClick = { vm.setRoomBuildingFilter("") }
+                )
+                buildings.forEach { b ->
+                    FilterChip(
+                        label = b,
+                        selected = state.roomBuildingFilter == b,
+                        onClick = { vm.setRoomBuildingFilter(if (state.roomBuildingFilter == b) "" else b) }
+                    )
+                }
+                listOf(50, 100, 150).forEach { cap ->
+                    FilterChip(
+                        label = "${cap}+座",
+                        selected = state.roomMinCapacity == cap,
+                        onClick = { vm.setRoomMinCapacity(if (state.roomMinCapacity == cap) 0 else cap) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = state.roomSearchQuery,
+                onValueChange = vm::setRoomSearchQuery,
+                placeholder = { Text("搜索教室号，如 N103 / 2-201", fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    // Compact expand bar shown while upper filter section is collapsed
+    AnimatedVisibility(
+        visible = filtersCollapsed,
+        enter = expandVertically(animationSpec = tween(180)) + fadeIn(tween(150)),
+        exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(tween(120))
+    ) {
+        val summary = buildList {
+            add(if (state.campusId == "01") "西土城校区" else "沙河校区")
+            if (state.selectedRoomSlots.isNotEmpty()) {
+                val sorted = state.selectedRoomSlots.sorted()
+                add(if (sorted.size <= 3) sorted.joinToString("/") { "${it}节" } else "已选 ${sorted.size} 节")
+            }
+            if (state.roomBuildingFilter.isNotBlank()) add(state.roomBuildingFilter)
+            if (state.roomMinCapacity > 0) add("${state.roomMinCapacity}+座")
+            if (state.roomSearchQuery.isNotBlank()) add("「${state.roomSearchQuery.trim()}」")
+        }.joinToString("，")
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.surface)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    Haptics.light(context, view)
+                    filtersCollapsed = false
+                }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            state.freeGapsToday.forEach { gap ->
-                val active = state.selectedRoomSlots == gap.slots.toSet()
-                FilterChip(
-                    label = gap.label,
-                    selected = active,
-                    onClick = { vm.applyFreeGap(gap) }
-                )
+            Text(
+                text = summary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = p.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text("展开筛选", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
+                Icon(AppIcons.ChevronDown, contentDescription = "展开筛选", tint = p.accent, modifier = Modifier.size(14.dp))
             }
-            if (state.selectedRoomSlots.isNotEmpty()) {
-                FilterChip(
-                    label = "清空节次",
-                    selected = false,
-                    onClick = { state.selectedRoomSlots.toList().forEach { vm.toggleRoomSlot(it) } }
-                )
-            }
         }
     }
-
-    // Period 1-14 filter chips
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        (1..14).forEach { period ->
-            FilterChip(
-                label = "${period}节",
-                selected = period in state.selectedRoomSlots,
-                onClick = { vm.toggleRoomSlot(period) }
-            )
-        }
-    }
-
-    // Building & Capacity filters
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        FilterChip(
-            label = "全部楼栋",
-            selected = state.roomBuildingFilter.isEmpty(),
-            onClick = { vm.setRoomBuildingFilter("") }
-        )
-        buildings.forEach { b ->
-            FilterChip(
-                label = b,
-                selected = state.roomBuildingFilter == b,
-                onClick = { vm.setRoomBuildingFilter(if (state.roomBuildingFilter == b) "" else b) }
-            )
-        }
-        listOf(50, 100, 150).forEach { cap ->
-            FilterChip(
-                label = "${cap}+座",
-                selected = state.roomMinCapacity == cap,
-                onClick = { vm.setRoomMinCapacity(if (state.roomMinCapacity == cap) 0 else cap) }
-            )
-        }
-    }
-
-    OutlinedTextField(
-        value = state.roomSearchQuery,
-        onValueChange = vm::setRoomSearchQuery,
-        placeholder = { Text("搜索教室号，如 N103 / 2-201", fontSize = 13.sp) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
 
     if (state.roomsError.isNotBlank()) {
         EmptyNoteCard(
@@ -496,8 +602,12 @@ private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewMode
             style = TabularStyle
         )
         LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .nestedScroll(listNestedScroll),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
         ) {
             items(filteredRooms, key = { it.name }) { room ->
                 EmptyRoomRow(room)

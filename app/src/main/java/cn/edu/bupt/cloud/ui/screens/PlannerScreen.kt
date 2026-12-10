@@ -1,8 +1,5 @@
 package cn.edu.bupt.cloud.ui.screens
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -19,6 +16,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,11 +26,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,14 +60,19 @@ import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
+import cn.edu.bupt.cloud.ui.components.MiuixDatePickerDialog
+import cn.edu.bupt.cloud.ui.components.MiuixTimeWheelDialog
+import cn.edu.bupt.cloud.ui.components.MiuixTimeWheelPicker
 import cn.edu.bupt.cloud.ui.components.SectionHeading
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private val EVENT_ACCENT_LIGHT = listOf(
@@ -219,6 +226,9 @@ private fun ColumnScope.TodoListPanel(
     }
 }
 
+private const val CAL_BASE_PAGE = 600
+private const val CAL_PAGE_COUNT = 1201
+
 @Composable
 private fun ColumnScope.CalendarEventsPanel(
     state: AppUiState,
@@ -230,19 +240,50 @@ private fun ColumnScope.CalendarEventsPanel(
     val p = LocalCloudPalette.current
     val context = LocalContext.current
     val view = LocalView.current
-    var month by remember(selectedDate) { mutableStateOf(YearMonth.from(selectedDate)) }
+    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
+    val baseMonth = remember { YearMonth.from(today) }
     val eventColors = if (p.isDark) EVENT_ACCENT_DARK else EVENT_ACCENT_LIGHT
 
-    val firstDay = month.atDay(1)
-    val leadingBlanks = firstDay.dayOfWeek.value - 1
-    val daysInMonth = month.lengthOfMonth()
-    val totalCells = ((leadingBlanks + daysInMonth + 6) / 7) * 7
+    val initialOffset = remember {
+        ChronoUnit.MONTHS.between(baseMonth, YearMonth.from(selectedDate)).toInt()
+    }
+    val pagerState = rememberPagerState(
+        initialPage = (CAL_BASE_PAGE + initialOffset).coerceIn(0, CAL_PAGE_COUNT - 1),
+        pageCount = { CAL_PAGE_COUNT }
+    )
+    val month = remember(pagerState.currentPage) {
+        baseMonth.plusMonths((pagerState.currentPage - CAL_BASE_PAGE).toLong())
+    }
+
+    LaunchedEffect(pagerState) {
+        var lastPage = pagerState.settledPage
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (page != lastPage) {
+                lastPage = page
+                Haptics.light(context, view)
+            }
+        }
+    }
+
+    LaunchedEffect(selectedDate) {
+        val targetOffset = ChronoUnit.MONTHS.between(baseMonth, YearMonth.from(selectedDate)).toInt()
+        val targetPage = (CAL_BASE_PAGE + targetOffset).coerceIn(0, CAL_PAGE_COUNT - 1)
+        if (targetPage != pagerState.currentPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
+    }
 
     val eventDates = remember(state.localEvents) { state.localEvents.map { it.date }.toSet() }
 
-    // Month header
-    HairlineCard {
+    // Compact swipeable month calendar card (leaves generous vertical space for daily schedule below)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(p.surface)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -250,13 +291,15 @@ private fun ColumnScope.CalendarEventsPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(26.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
                         Haptics.light(context, view)
-                        month = month.minusMonths(1)
+                        if (pagerState.currentPage > 0) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -264,25 +307,52 @@ private fun ColumnScope.CalendarEventsPanel(
                     AppIcons.ChevronLeft,
                     contentDescription = "上月",
                     tint = p.ink,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            Text(
-                text = "${month.year}年${month.monthValue}月",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = p.ink,
-                style = TabularStyle
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${month.year}年${month.monthValue}月",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.ink,
+                    style = TabularStyle
+                )
+                if (month != baseMonth) {
+                    Text(
+                        text = "今",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.accentSoft)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                Haptics.light(context, view)
+                                onSelectDate(today)
+                                scope.launch { pagerState.animateScrollToPage(CAL_BASE_PAGE) }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(26.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
                         Haptics.light(context, view)
-                        month = month.plusMonths(1)
+                        if (pagerState.currentPage < CAL_PAGE_COUNT - 1) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -290,106 +360,130 @@ private fun ColumnScope.CalendarEventsPanel(
                     AppIcons.ChevronRight,
                     contentDescription = "下月",
                     tint = p.ink,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(4.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             listOf("一", "二", "三", "四", "五", "六", "日").forEach { wd ->
                 Text(
                     text = wd,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     color = p.ink3,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        for (row in 0 until totalCells / 7) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                for (col in 0 until 7) {
-                    val cellIdx = row * 7 + col
-                    val dayNum = cellIdx - leadingBlanks + 1
-                    if (dayNum in 1..daysInMonth) {
-                        val date = month.atDay(dayNum)
-                        val dayInfo = remember(date) { CampusCalendar.dayInfo(date) }
-                        val isSelected = date == selectedDate
-                        val isToday = date == today
-                        val hasEvent = date.toString() in eventDates
-                        val cellShape = RoundedCornerShape(8.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(1.5.dp)
-                                .height(42.dp)
-                                .clip(cellShape)
-                                .background(
-                                    when {
-                                        isSelected -> p.accent
-                                        dayInfo.isHoliday -> p.holidayBg
-                                        isToday -> p.accentSoft
-                                        else -> p.surface
-                                    }
-                                )
-                                .then(
-                                    if (isToday && !isSelected) {
-                                        Modifier.border(1.2.dp, p.accent, cellShape)
-                                    } else Modifier
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    Haptics.light(context, view)
-                                    onSelectDate(date)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = dayNum.toString(),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = when {
-                                        isSelected -> Color.White
-                                        isToday -> p.accent
-                                        dayInfo.isHoliday -> p.holidayInk
-                                        else -> p.ink
-                                    },
-                                    style = TabularStyle
-                                )
-                                if (dayInfo.shortLabel.isNotBlank()) {
-                                    Text(
-                                        text = dayInfo.shortLabel,
-                                        fontSize = 8.5.sp,
-                                        lineHeight = 9.5.sp,
-                                        maxLines = 1,
-                                        color = when {
-                                            isSelected -> Color.White.copy(alpha = 0.92f)
-                                            dayInfo.isTermStart -> p.accent
-                                            else -> p.holidayInk
-                                        }
-                                    )
-                                }
-                            }
-                            if (hasEvent) {
+        Spacer(Modifier.height(3.dp))
+        val currentMonthRows = remember(month) {
+            val lead = month.atDay(1).dayOfWeek.value - 1
+            ((lead + month.lengthOfMonth() + 6) / 7).coerceIn(4, 6)
+        }
+        val pagerHeight by animateDpAsState(
+            targetValue = (currentMonthRows * 33).dp,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "calHeight"
+        )
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(pagerHeight)
+        ) { page ->
+            val pageMonth = baseMonth.plusMonths((page - CAL_BASE_PAGE).toLong())
+            val firstDay = pageMonth.atDay(1)
+            val leadingBlanks = firstDay.dayOfWeek.value - 1
+            val daysInMonth = pageMonth.lengthOfMonth()
+            val rowCount = (leadingBlanks + daysInMonth + 6) / 7
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                for (row in 0 until rowCount) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        for (col in 0 until 7) {
+                            val dayNum = row * 7 + col - leadingBlanks + 1
+                            if (dayNum in 1..daysInMonth) {
+                                val date = pageMonth.atDay(dayNum)
+                                val dayInfo = remember(date) { CampusCalendar.dayInfo(date) }
+                                val isSelected = date == selectedDate
+                                val isToday = date == today
+                                val hasEvent = date.toString() in eventDates
+                                val cellShape = RoundedCornerShape(7.dp)
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 4.dp, end = 4.dp)
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) Color.White else p.accent)
-                                )
+                                        .weight(1f)
+                                        .padding(1.dp)
+                                        .height(31.dp)
+                                        .clip(cellShape)
+                                        .background(
+                                            when {
+                                                isSelected -> p.accent
+                                                dayInfo.isHoliday -> p.holidayBg
+                                                isToday -> p.accentSoft
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                        .then(
+                                            if (isToday && !isSelected) {
+                                                Modifier.border(1.dp, p.accent, cellShape)
+                                            } else Modifier
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            Haptics.light(context, view)
+                                            onSelectDate(date)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = dayNum.toString(),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 12.5.sp,
+                                            fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = when {
+                                                isSelected -> Color.White
+                                                isToday -> p.accent
+                                                dayInfo.isHoliday -> p.holidayInk
+                                                else -> p.ink
+                                            },
+                                            style = TabularStyle
+                                        )
+                                        if (dayInfo.shortLabel.isNotBlank()) {
+                                            Text(
+                                                text = dayInfo.shortLabel,
+                                                fontSize = 7.5.sp,
+                                                lineHeight = 8.5.sp,
+                                                maxLines = 1,
+                                                color = when {
+                                                    isSelected -> Color.White.copy(alpha = 0.92f)
+                                                    dayInfo.isTermStart -> p.accent
+                                                    else -> p.holidayInk
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (hasEvent) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 3.dp, end = 3.dp)
+                                                .size(3.5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) Color.White else p.accent)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f).padding(1.dp).height(31.dp))
                             }
                         }
-                    } else {
-                        Spacer(Modifier.weight(1f).padding(1.5.dp).height(42.dp))
                     }
                 }
             }
@@ -414,7 +508,7 @@ private fun ColumnScope.CalendarEventsPanel(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            val suffix = if (selectedDayInfo.fullLabel.isNotBlank()) " · ${selectedDayInfo.fullLabel}" else ""
+            val suffix = if (selectedDayInfo.fullLabel.isNotBlank()) "（${selectedDayInfo.fullLabel}）" else ""
             SectionHeading(title = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 安排$suffix")
         }
         if (dayCourses.isEmpty() && dayEvents.isEmpty() && dayTodos.isEmpty()) {
@@ -464,7 +558,10 @@ private fun ColumnScope.CalendarEventsPanel(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(c.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink)
-                        Text("${c.locationDisplay} · ${c.sectionLabel}", fontSize = 12.sp, color = p.ink3)
+                        val courseMeta = listOf(c.locationDisplay, c.sectionLabel)
+                            .filter { it.isNotBlank() }
+                            .joinToString("  ")
+                        Text(courseMeta, fontSize = 12.sp, color = p.ink3)
                     }
                     Text("$s–$e", fontSize = 12.sp, color = p.ink2, style = TabularStyle)
                 }
@@ -743,39 +840,6 @@ private fun parseLocalTimeOrNull(raw: String): LocalTime? = try {
     null
 }
 
-private fun showDatePicker(
-    context: Context,
-    currentStr: String,
-    fallbackDate: LocalDate = LocalDate.now(),
-    onPicked: (String) -> Unit
-) {
-    val init = parseLocalDateOrNull(currentStr) ?: fallbackDate
-    DatePickerDialog(
-        context,
-        { _, y, m, d -> onPicked(LocalDate.of(y, m + 1, d).toString()) },
-        init.year,
-        init.monthValue - 1,
-        init.dayOfMonth
-    ).show()
-}
-
-private fun showTimePicker(
-    context: Context,
-    currentStr: String,
-    fallbackHour: Int,
-    fallbackMin: Int,
-    onPicked: (String) -> Unit
-) {
-    val init = parseLocalTimeOrNull(currentStr) ?: LocalTime.of(fallbackHour, fallbackMin)
-    TimePickerDialog(
-        context,
-        { _, h, min -> onPicked("%02d:%02d".format(h, min)) },
-        init.hour,
-        init.minute,
-        true
-    ).show()
-}
-
 @Composable
 fun TodoEditorScreen(
     initial: LocalTodo?,
@@ -786,17 +850,21 @@ fun TodoEditorScreen(
 ) {
     val p = LocalCloudPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val today = remember { LocalDate.now() }
 
     var title by remember(initial?.id, defaultDate) { mutableStateOf(initial?.title.orEmpty()) }
     var note by remember(initial?.id, defaultDate) { mutableStateOf(initial?.note.orEmpty()) }
     var dueDate by remember(initial?.id, defaultDate) { mutableStateOf(initial?.dueDate ?: defaultDate) }
-    var dueTime by remember(initial?.id, defaultDate) { mutableStateOf(initial?.dueTime ?: "09:00") }
+    var dueTime by remember(initial?.id, defaultDate) { mutableStateOf(initial?.dueTime?.ifBlank { "09:00" } ?: "09:00") }
     var category by remember(initial?.id, defaultDate) { mutableStateOf(initial?.category ?: "学习") }
     var priority by remember(initial?.id, defaultDate) { mutableIntStateOf(initial?.priority ?: 1) }
     var repeatRule by remember(initial?.id, defaultDate) { mutableStateOf(initial?.repeatRule ?: RepeatRule.SINGLE) }
     var repeatParam by remember(initial?.id, defaultDate) { mutableStateOf(initial?.repeatParam.orEmpty()) }
     var reminder by remember(initial?.id, defaultDate) { mutableStateOf(initial?.reminderEnabled ?: false) }
+    var showDateDialog by remember { mutableStateOf(false) }
+
+    val parsedTime = parseLocalTimeOrNull(dueTime) ?: LocalTime.of(9, 0)
 
     MiuixEditorPage(
         title = if (initial == null) "新建待办" else "编辑待办",
@@ -839,16 +907,39 @@ fun TodoEditorScreen(
             maxLines = 4
         )
 
-        // Grouped due date & time card
+        // Grouped due date + inline MIUIX vertical scroll wheel time picker
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(p.surface)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("截止时间", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("截止时间", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
+                Text(
+                    text = dueTime.ifBlank { "09:00" },
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.accent,
+                    style = TabularStyle
+                )
+            }
+
+            // Inline HyperOS-style vertical wheel picker for hour & minute
+            MiuixTimeWheelPicker(
+                hour = parsedTime.hour,
+                minute = parsedTime.minute,
+                onTimeChanged = { h, m ->
+                    dueTime = "%02d:%02d".format(h, m)
+                },
+                containerColor = p.surfaceMuted
+            )
 
             Row(
                 modifier = Modifier
@@ -867,47 +958,35 @@ fun TodoEditorScreen(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(p.border))
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.surfaceMuted)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        Haptics.light(context, view)
+                        showDateDialog = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(p.surfaceMuted)
-                        .clickable { showDatePicker(context, dueDate, today) { dueDate = it } }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Text("截止日期", fontSize = 12.5.sp, color = p.ink3)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("日期", fontSize = 11.sp, color = p.ink3)
                     Text(
                         text = if (dueDate.isBlank()) "选择日期（不限）" else formatDateCn(dueDate),
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = p.ink,
                         style = TabularStyle
                     )
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(0.7f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(p.surfaceMuted)
-                        .clickable { showTimePicker(context, dueTime, 9, 0) { dueTime = it } }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text("时间", fontSize = 11.sp, color = p.ink3)
-                    Text(
-                        text = dueTime.ifBlank { "09:00" },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.accent,
-                        style = TabularStyle
-                    )
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = p.ink3, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -958,6 +1037,17 @@ fun TodoEditorScreen(
             onCheckedChange = { reminder = it }
         )
     }
+
+    if (showDateDialog) {
+        MiuixDatePickerDialog(
+            initialDate = parseLocalDateOrNull(dueDate) ?: today,
+            onDismiss = { showDateDialog = false },
+            onConfirm = { picked ->
+                dueDate = picked.toString()
+                showDateDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -982,6 +1072,8 @@ fun EventEditorScreen(
     var note by remember(initial?.id, defaultDate) { mutableStateOf(initial?.note.orEmpty()) }
     var colorIndex by remember(initial?.id, defaultDate) { mutableIntStateOf(initial?.colorIndex ?: 0) }
     var reminder by remember(initial?.id, defaultDate) { mutableStateOf(initial?.reminderEnabled ?: true) }
+    var showDateDialog by remember { mutableStateOf(false) }
+    var editingTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
 
     MiuixEditorPage(
         title = if (initial == null) "新建日程" else "编辑日程",
@@ -1033,19 +1125,31 @@ fun EventEditorScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(p.surfaceMuted)
-                    .clickable { showDatePicker(context, date, today) { date = it } }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        Haptics.light(context, view)
+                        showDateDialog = true
+                    }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("日期", fontSize = 12.sp, color = p.ink3)
-                Text(
-                    text = formatDateCn(date),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = p.ink,
-                    style = TabularStyle
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = formatDateCn(date),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink,
+                        style = TabularStyle
+                    )
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = p.ink3, modifier = Modifier.size(14.dp))
+                }
             }
 
             Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(p.border))
@@ -1060,7 +1164,13 @@ fun EventEditorScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(p.surfaceMuted)
-                        .clickable { showTimePicker(context, startTime, 14, 0) { startTime = it } }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            Haptics.light(context, view)
+                            editingTimeTarget = "start"
+                        }
                         .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1081,7 +1191,13 @@ fun EventEditorScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(p.surfaceMuted)
-                        .clickable { showTimePicker(context, endTime, 15, 0) { endTime = it } }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            Haptics.light(context, view)
+                            editingTimeTarget = "end"
+                        }
                         .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1184,6 +1300,34 @@ fun EventEditorScreen(
             subtitle = "准点推送本地通知，不依赖云端",
             checked = reminder,
             onCheckedChange = { reminder = it }
+        )
+    }
+
+    if (showDateDialog) {
+        MiuixDatePickerDialog(
+            initialDate = parseLocalDateOrNull(date) ?: today,
+            onDismiss = { showDateDialog = false },
+            onConfirm = { picked ->
+                date = picked.toString()
+                showDateDialog = false
+            }
+        )
+    }
+
+    if (editingTimeTarget != null) {
+        val isStart = editingTimeTarget == "start"
+        val cur = parseLocalTimeOrNull(if (isStart) startTime else endTime)
+            ?: LocalTime.of(if (isStart) 14 else 15, 0)
+        MiuixTimeWheelDialog(
+            title = if (isStart) "选择开始时间" else "选择结束时间",
+            initialHour = cur.hour,
+            initialMinute = cur.minute,
+            onDismiss = { editingTimeTarget = null },
+            onConfirm = { h, m ->
+                val formatted = "%02d:%02d".format(h, m)
+                if (isStart) startTime = formatted else endTime = formatted
+                editingTimeTarget = null
+            }
         )
     }
 }
