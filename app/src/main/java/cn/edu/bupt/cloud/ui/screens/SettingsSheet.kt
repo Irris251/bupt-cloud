@@ -1,9 +1,14 @@
 package cn.edu.bupt.cloud.ui.screens
 
+import android.Manifest
 import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import cn.edu.bupt.cloud.core.ReminderScheduler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
+import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSwitch
@@ -58,6 +64,20 @@ fun SettingsDialog(
     var casUser by remember(state.ucloudSession.username) { mutableStateOf(state.ucloudSession.username) }
     var casPwd by remember(state.ucloudSession.password) { mutableStateOf(state.ucloudSession.password) }
     var confirmClear by remember { mutableStateOf(false) }
+    var notifGranted by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
+    var exactGranted by remember { mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context)) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        notifGranted = ReminderScheduler.hasNotificationPermission(context)
+        if (!notifGranted) ReminderScheduler.openNotificationSettings(context)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notifGranted = ReminderScheduler.hasNotificationPermission(context)
+        exactGranted = ReminderScheduler.canScheduleExactAlarms(context)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -209,6 +229,57 @@ fun SettingsDialog(
                         }
                         Spacer(Modifier.width(12.dp))
                         MiuixSwitch(checked = state.hapticsEnabled)
+                    }
+                }
+
+                // 3.5 Local Notification & Exact Alarm Permissions
+                HairlineCard {
+                    Text("本地通知与准点提醒", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "基于系统闹钟离线触发，支持开机自动重排与重复待办续排",
+                        fontSize = 11.5.sp,
+                        color = p.ink3
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            label = if (notifGranted) "通知权限已开启" else "开启通知权限",
+                            selected = !notifGranted,
+                            onClick = {
+                                if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    ReminderScheduler.openNotificationSettings(context)
+                                }
+                            }
+                        )
+                        FilterChip(
+                            label = if (exactGranted) "精确闹钟已开启" else "开启精确闹钟",
+                            selected = !exactGranted,
+                            onClick = { ReminderScheduler.openExactAlarmSettings(context) }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            Haptics.light(context, view)
+                            val ok = ReminderScheduler.sendTestNotification(context)
+                            if (ok) {
+                                vm.toast("已发送测试通知")
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                ReminderScheduler.openNotificationSettings(context)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("发送测试通知", fontSize = 12.sp)
                     }
                 }
 

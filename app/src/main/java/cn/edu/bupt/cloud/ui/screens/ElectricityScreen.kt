@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +43,7 @@ import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
+import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.components.rememberWebViewController
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
@@ -427,12 +427,11 @@ fun ElectricityScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                MiuixSearchBar(
                     value = state.elecRoom,
                     onValueChange = { vm.updateDormSelection(state.elecAreaId, selectedBuilding.id, state.elecFloor, it) },
-                    label = { Text("宿舍房间号（如 203 / 512）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "输入宿舍房间号（如 203 / 512）",
+                    containerColor = p.surfaceMuted
                 )
 
                 Spacer(Modifier.height(10.dp))

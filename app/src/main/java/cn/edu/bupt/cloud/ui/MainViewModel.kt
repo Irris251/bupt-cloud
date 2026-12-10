@@ -201,6 +201,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     signInLogs = logs
                 )
             }
+
+            // 每次打开应用时自动重排本地提醒，并强制刷新一次云邮作业（避免应用内切页频繁刷新）
+            ReminderScheduler.rescheduleAll(ctx)
+            if (ucloud.accessToken.isNotBlank() || ucloud.username.isNotBlank()) {
+                syncUcloudTodos(silent = true)
+            }
         }
     }
 

@@ -6,12 +6,16 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -305,5 +311,96 @@ fun MiuixSwitch(
                 .clip(CircleShape)
                 .background(Color.White)
         )
+    }
+}
+
+/**
+ * Authentic HyperOS / MIUIX capsule search bar: pill geometry, soft surface fill,
+ * subtle accent focus ring, and circular clear pill with haptic feedback.
+ */
+@Composable
+fun MiuixSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalCloudPalette.current.surface
+) {
+    val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val iconTint by animateColorAsState(
+        targetValue = if (focused) p.accent else p.ink3,
+        label = "searchIconTint"
+    )
+    val shape = RoundedCornerShape(22.dp)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(shape)
+            .background(containerColor)
+            .then(
+                if (focused) Modifier.border(1.2.dp, p.accent, shape) else Modifier
+            )
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = AppIcons.Search,
+            contentDescription = "搜索",
+            tint = iconTint,
+            modifier = Modifier.size(16.dp)
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    fontSize = 13.5.sp,
+                    color = p.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                interactionSource = interactionSource,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 13.5.sp, color = p.ink),
+                cursorBrush = SolidColor(p.accent),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (value.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(p.surfaceMuted)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        Haptics.light(context, view)
+                        onValueChange("")
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = AppIcons.Close,
+                    contentDescription = "清除",
+                    tint = p.ink3,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
     }
 }

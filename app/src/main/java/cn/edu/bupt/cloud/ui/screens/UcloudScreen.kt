@@ -5,17 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -38,10 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +51,7 @@ import cn.edu.bupt.cloud.ui.components.ExpandableRemoteAttachmentItem
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
+import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
@@ -70,13 +65,6 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
     var subTab by remember { mutableIntStateOf(0) } // 0 = 未完成待办, 1 = 已提交待办
     var searchQuery by remember { mutableStateOf("") }
     var selectedCourse by remember { mutableStateOf("") }
-
-    // 每次进入云邮界面强制刷新一次，避免旧缓存占位
-    LaunchedEffect(Unit) {
-        if (state.ucloudSession.accessToken.isNotBlank() || state.ucloudSession.username.isNotBlank()) {
-            vm.syncUcloudTodos(silent = true)
-        }
-    }
 
     val query = searchQuery.trim()
     val activeSource = if (subTab == 0) state.ucloudTodos else state.ucloudSubmittedTodos
@@ -133,54 +121,11 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
     ) {
         Text("云邮教学空间", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = p.ink)
 
-        // MIUIX top search bar
-        val searchInteraction = remember { MutableInteractionSource() }
-        val searchFocused by searchInteraction.collectIsFocusedAsState()
-        val searchShape = RoundedCornerShape(14.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(searchShape)
-                .background(p.surface)
-                .then(
-                    if (searchFocused) Modifier.border(1.2.dp, p.accent, searchShape) else Modifier
-                )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(AppIcons.Search, contentDescription = "搜索", tint = p.ink3, modifier = Modifier.size(16.dp))
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (searchQuery.isEmpty()) {
-                    Text("搜索作业标题或课程名", fontSize = 13.5.sp, color = p.ink3)
-                }
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    interactionSource = searchInteraction,
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.5.sp, color = p.ink),
-                    cursorBrush = SolidColor(p.accent),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (searchQuery.isNotEmpty()) {
-                Icon(
-                    AppIcons.Close,
-                    contentDescription = "清除搜索",
-                    tint = p.ink3,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            Haptics.light(context, view)
-                            searchQuery = ""
-                        }
-                )
-            }
-        }
+        MiuixSearchBar(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = "搜索作业标题或课程名"
+        )
 
         SegmentedTabs(
             options = listOf("未完成待办 (${filteredUndone.size})", "已提交待办 (${filteredSubmitted.size})"),
@@ -379,18 +324,25 @@ private fun UcloudTodoCard(todo: UcloudTodo, onClick: () -> Unit) {
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
                 if (todo.isSubmitted) {
-                    if (todo.score.isNotBlank()) {
-                        val scoreLabel = if (todo.score.toDoubleOrNull() != null) "${todo.score} 分" else todo.score
+                    val isGraded = todo.status == 1 && todo.score.isNotBlank()
+                    if (isGraded) {
+                        val numScore = todo.score.toDoubleOrNull()
+                        val scoreLabel = if (numScore != null) "${todo.score} 分" else todo.score
+                        val scoreColor = when {
+                            numScore != null && numScore <= 0.0 -> p.danger
+                            numScore != null && numScore >= 90.0 -> p.ok
+                            else -> p.accent
+                        }
                         Text(
                             text = scoreLabel,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = p.accent,
+                            color = scoreColor,
                             style = TabularStyle
                         )
                     } else {
                         Text(
-                            text = "待批改",
+                            text = "未批改",
                             fontSize = 11.sp,
                             color = p.ink3
                         )

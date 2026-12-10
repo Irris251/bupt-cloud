@@ -74,7 +74,7 @@ class UcloudParserAndSignTest {
         assertEquals("2026-12-09 20:15:30", hw1.submitTime)
         assertEquals("95", hw1.score)
 
-        val ungradedJson = JSONObject(
+        val ungradedWithZeroJson = JSONObject(
             """
             {
               "assignmentId": "hw2",
@@ -82,17 +82,39 @@ class UcloudParserAndSignTest {
               "assignmentEndTime": "2026-12-12 23:59",
               "commitTime": "2026-12-10 08:30",
               "assignmentStatus": 0,
-              "assignmentScore": "-1"
+              "assignmentScore": "0"
             }
             """.trimIndent()
         )
-        val hw2 = UcloudClient.parseHomeworkRecord(ungradedJson, course)
+        val hw2 = UcloudClient.parseHomeworkRecord(ungradedWithZeroJson, course)
         assertNotNull(hw2)
         assertTrue(hw2!!.isSubmitted)
+        assertEquals(0, hw2.status)
         assertEquals("2026-12-10 08:30", hw2.submitTime)
+        // assignmentStatus == 0 为未批改，即便接口默认带 0 也不应显示为 0 分
         assertEquals("", hw2.score)
 
+        val gradedZeroJson = JSONObject(
+            """
+            {
+              "assignmentId": "hw3",
+              "assignmentTitle": "实验三 图",
+              "assignmentEndTime": "2026-12-13 23:59",
+              "submitTime": "2026-12-12 21:00",
+              "assignmentStatus": 1,
+              "assignmentScore": "0.0"
+            }
+            """.trimIndent()
+        )
+        val hw3 = UcloudClient.parseHomeworkRecord(gradedZeroJson, course)
+        assertNotNull(hw3)
+        assertTrue(hw3!!.isSubmitted)
+        assertEquals(1, hw3.status)
+        // assignmentStatus == 1 为已批改，0.0 应明确解析为 "0"（展示为 0 分）
+        assertEquals("0", hw3.score)
+
         assertEquals("88.5", UcloudClient.normalizeScoreDisplay("88.50"))
+        assertEquals("0", UcloudClient.normalizeScoreDisplay("0.00"))
         assertEquals("优", UcloudClient.normalizeScoreDisplay("优"))
         assertEquals("", UcloudClient.normalizeScoreDisplay("-1"))
     }

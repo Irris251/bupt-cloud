@@ -3,10 +3,13 @@ package cn.edu.bupt.cloud
 import cn.edu.bupt.cloud.domain.LocalTodo
 import cn.edu.bupt.cloud.domain.RepeatRule
 import cn.edu.bupt.cloud.domain.TodoRecurrence
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 class TodoRecurrenceTest {
 
@@ -55,5 +58,47 @@ class TodoRecurrenceTest {
 
         val sorted = TodoRecurrence.sortByEarliestDue(listOf(later, undated, doneEarlier, earliest, todayPm), today)
         assertTrue(sorted.map { it.id } == listOf("d", "c", "a", "b", "e"))
+    }
+
+    @Test
+    fun nextTriggerDateTime_chainsRepeatingTodosAndSkipsCompletedDates() {
+        val friMorning = LocalDateTime.of(2026, 12, 11, 8, 30) // Friday
+        val friAfter = LocalDateTime.of(2026, 12, 11, 9, 5)    // Friday after 09:00
+
+        val workday = LocalTodo(
+            id = "w1",
+            title = "打卡",
+            dueDate = "2026-12-07",
+            dueTime = "09:00",
+            repeatRule = RepeatRule.WORKDAY,
+            reminderEnabled = true
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 11, 9, 0),
+            TodoRecurrence.nextTriggerDateTime(workday, friMorning)
+        )
+        // After Friday 09:00, skips Sat/Sun and lands on Monday 09:00
+        assertEquals(
+            LocalDateTime.of(2026, 12, 14, 9, 0),
+            TodoRecurrence.nextTriggerDateTime(workday, friAfter)
+        )
+
+        // Completed today -> skips to next valid workday
+        val completedFri = workday.copy(completedDates = setOf("2026-12-11"))
+        assertEquals(
+            LocalDateTime.of(2026, 12, 14, 9, 0),
+            TodoRecurrence.nextTriggerDateTime(completedFri, friMorning)
+        )
+
+        // Single past todo returns null
+        val singlePast = LocalTodo(
+            id = "s1",
+            title = "一次性",
+            dueDate = "2026-12-11",
+            dueTime = "09:00",
+            repeatRule = RepeatRule.SINGLE,
+            reminderEnabled = true
+        )
+        assertNull(TodoRecurrence.nextTriggerDateTime(singlePast, friAfter))
     }
 }

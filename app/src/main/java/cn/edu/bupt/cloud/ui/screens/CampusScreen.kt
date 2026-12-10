@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +58,7 @@ import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
+import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 
@@ -516,12 +516,10 @@ private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewMode
                 }
             }
 
-            OutlinedTextField(
+            MiuixSearchBar(
                 value = state.roomSearchQuery,
                 onValueChange = vm::setRoomSearchQuery,
-                placeholder = { Text("搜索教室号，如 N103 / 2-201", fontSize = 13.sp) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "搜索教室号，如 N103 / 2-201"
             )
         }
     }

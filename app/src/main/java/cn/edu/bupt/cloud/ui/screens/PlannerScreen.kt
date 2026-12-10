@@ -1,6 +1,10 @@
 package cn.edu.bupt.cloud.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -47,6 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import cn.edu.bupt.cloud.core.ReminderScheduler
 import cn.edu.bupt.cloud.domain.CampusCalendar
 import cn.edu.bupt.cloud.domain.LocalEvent
 import cn.edu.bupt.cloud.domain.LocalTodo
@@ -1036,6 +1043,9 @@ fun TodoEditorScreen(
             checked = reminder,
             onCheckedChange = { reminder = it }
         )
+        if (reminder) {
+            ReminderPermissionPromptRow()
+        }
     }
 
     if (showDateDialog) {
@@ -1301,6 +1311,9 @@ fun EventEditorScreen(
             checked = reminder,
             onCheckedChange = { reminder = it }
         )
+        if (reminder) {
+            ReminderPermissionPromptRow()
+        }
     }
 
     if (showDateDialog) {
@@ -1329,5 +1342,80 @@ fun EventEditorScreen(
                 editingTimeTarget = null
             }
         )
+    }
+}
+
+@Composable
+private fun ReminderPermissionPromptRow() {
+    val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    var notifGranted by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
+    var exactGranted by remember { mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        notifGranted = ReminderScheduler.hasNotificationPermission(context)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notifGranted = ReminderScheduler.hasNotificationPermission(context)
+        exactGranted = ReminderScheduler.canScheduleExactAlarms(context)
+    }
+
+    LaunchedEffect(Unit) {
+        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    if (notifGranted && exactGranted) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.warnSoft)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = when {
+                !notifGranted && !exactGranted -> "需授予通知权限与精确闹钟权限，才能在后台准点推送提醒"
+                !notifGranted -> "尚未授予通知权限，到点后系统会拦截提醒通知"
+                else -> "尚未授予精确闹钟权限，关闭应用后提醒可能会被系统延迟"
+            },
+            fontSize = 11.5.sp,
+            color = p.warn,
+            lineHeight = 16.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!notifGranted) {
+                FilterChip(
+                    label = "开启通知权限",
+                    selected = true,
+                    onClick = {
+                        Haptics.light(context, view)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            ReminderScheduler.openNotificationSettings(context)
+                        }
+                    }
+                )
+            }
+            if (!exactGranted) {
+                FilterChip(
+                    label = "开启精确闹钟",
+                    selected = true,
+                    onClick = {
+                        Haptics.light(context, view)
+                        ReminderScheduler.openExactAlarmSettings(context)
+                    }
+                )
+            }
+        }
     }
 }

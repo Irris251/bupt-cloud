@@ -389,9 +389,11 @@ object UcloudClient {
             .ifEmpty { clean(r.optString("commitTime")) }
             .ifEmpty { clean(r.optString("submitDate")) }
             .ifEmpty { clean(r.optString("studentSubmitTime")) }
+        // UCloud assignmentStatus: 99=未提交, 0=已提交(未批改), 1=已批改, 2=已驳回
         val status = r.optInt("assignmentStatus", 99)
         val submitted = submitTime.isNotEmpty() || status == 0 || status == 1
-        val score = extractScoreFromJson(r)
+        // 仅当 assignmentStatus == 1（已批改）时才读取分数；status == 0 时服务端常返回默认 0，属于未批改而非 0 分
+        val score = if (status == 1) extractScoreFromJson(r) else ""
         return UcloudTodo(
             activityId = aid,
             title = clean(r.optString("assignmentTitle"), "未命名作业"),
@@ -482,9 +484,11 @@ object UcloudClient {
             }
             val rawUnique = futures.flatMap { it.get() }.distinctBy { it.activityId }
 
-            // Enrich submitted items missing submitTime or score via /ykt-site/work/submit-view
+            // Enrich submitted items when graded(status==1) and score is missing, or submitTime is missing
             val enrichFutures = rawUnique.map { item ->
-                if (item.submitTime.isNotBlank() && item.score.isNotBlank()) {
+                val needsScore = item.status == 1 && item.score.isBlank()
+                val needsTime = item.submitTime.isBlank()
+                if (!needsScore && !needsTime) {
                     pool.submit<UcloudTodo> { item }
                 } else {
                     pool.submit<UcloudTodo> {
@@ -496,14 +500,20 @@ object UcloudClient {
                                 onRefresh = {}
                             )
                             val sd = subPayload.optJSONObject("data") ?: return@submit item
+                            val subStatus = sd.optInt("assignmentStatus", item.status)
+                            val effectiveStatus = if (subStatus in listOf(0, 1, 2)) subStatus else item.status
                             val enrichedTime = item.submitTime.ifBlank {
                                 clean(sd.optString("submitTime"))
                                     .ifEmpty { clean(sd.optString("commitTime")) }
                                     .ifEmpty { clean(sd.optString("updateTime")) }
                                     .ifEmpty { clean(sd.optString("createTime")) }
                             }
-                            val enrichedScore = item.score.ifBlank { extractScoreFromJson(sd) }
-                            item.copy(submitTime = enrichedTime, score = enrichedScore)
+                            val enrichedScore = if (effectiveStatus == 1) {
+                                item.score.ifBlank { extractScoreFromJson(sd) }
+                            } else {
+                                ""
+                            }
+                            item.copy(status = effectiveStatus, submitTime = enrichedTime, score = enrichedScore)
                         } catch (_: Throwable) {
                             item
                         }
@@ -571,7 +581,12 @@ object UcloudClient {
                 if (!emptySentinel && returnedId.isNotEmpty()) {
                     isSubmitted = true
                     subContent = stripHtml(sd.optString("assignmentContent"))
-                    score = extractScoreFromJson(sd)
+                    val subStatus = sd.optInt("assignmentStatus", -1)
+                    score = when {
+                        subStatus == 1 -> extractScoreFromJson(sd)
+                        subStatus == -1 -> extractScoreFromJson(sd).takeIf { it != "0" }.orEmpty()
+                        else -> ""
+                    }
                     submitTime = clean(sd.optString("submitTime"))
                         .ifEmpty { clean(sd.optString("commitTime")) }
                         .ifEmpty { clean(sd.optString("updateTime")) }

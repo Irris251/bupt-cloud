@@ -3,7 +3,10 @@ package cn.edu.bupt.cloud.domain
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 object TodoRecurrence {
@@ -89,5 +92,51 @@ object TodoRecurrence {
                 { it.createdAt }
             )
         )
+    }
+
+    /**
+     * Computes the next upcoming reminder trigger time after [after], supporting both
+     * single todos and all repeating rules while skipping already-completed occurrences.
+     */
+    fun nextTriggerDateTime(
+        todo: LocalTodo,
+        after: LocalDateTime = LocalDateTime.now()
+    ): LocalDateTime? {
+        if (!todo.reminderEnabled || todo.dueTime.isBlank()) return null
+        if (todo.repeatRule == RepeatRule.SINGLE && todo.isDone) return null
+
+        val time = try {
+            LocalTime.parse(todo.dueTime.trim(), DateTimeFormatter.ofPattern("H:mm"))
+        } catch (_: Throwable) {
+            return null
+        }
+
+        if (todo.repeatRule == RepeatRule.SINGLE) {
+            if (todo.dueDate.isBlank()) return null
+            val d = try {
+                LocalDate.parse(todo.dueDate.trim())
+            } catch (_: Throwable) {
+                return null
+            }
+            val candidate = LocalDateTime.of(d, time)
+            return if (candidate.isAfter(after)) candidate else null
+        }
+
+        val anchor = try {
+            if (todo.dueDate.isNotBlank()) LocalDate.parse(todo.dueDate.trim())
+            else Instant.ofEpochMilli(todo.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
+        } catch (_: Throwable) {
+            after.toLocalDate()
+        }
+
+        val startDate = if (after.toLocalDate().isAfter(anchor)) after.toLocalDate() else anchor
+        for (offset in 0L..400L) {
+            val d = startDate.plusDays(offset)
+            if (!isDueOnDate(todo, d)) continue
+            if (isDoneOnDate(todo, d)) continue
+            val candidate = LocalDateTime.of(d, time)
+            if (candidate.isAfter(after)) return candidate
+        }
+        return null
     }
 }
