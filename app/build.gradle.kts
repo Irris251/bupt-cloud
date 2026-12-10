@@ -82,6 +82,16 @@ android {
             isMinifyEnabled = false
         }
     }
+
+    applicationVariants.all {
+        if (buildType.name == "release") {
+            val ver = versionName
+            outputs.all {
+                (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                    "release-v${ver}-universal.apk"
+            }
+        }
+    }
 }
 
 dependencies {
