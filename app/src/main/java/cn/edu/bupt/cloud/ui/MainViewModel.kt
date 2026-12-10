@@ -47,7 +47,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
-enum class MainTab { TODAY, TIMETABLE, UCLOUD, CAMPUS, PLANNER }
+enum class MainTab { TODAY, TIMETABLE, UCLOUD, PLANNER, CAMPUS }
 
 enum class ToolPage { HUB, CLASSROOMS, ELECTRICITY, EXAMS, UCLOUD_WEB }
 
