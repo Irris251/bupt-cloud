@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -141,25 +140,11 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
             }
         }
 
-        // Quick action bar
+        // Enlarged full-width QR sign-in action button
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickActionTile(
-                    icon = AppIcons.QrScan,
-                    label = "扫码签到",
-                    onClick = { vm.setShowScanner(true) },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionTile(
-                    icon = AppIcons.Campus,
-                    label = "空教室",
-                    onClick = { vm.openLinkedEmptyClassrooms() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            QrSignActionButton(
+                onClick = { vm.setShowScanner(true) }
+            )
         }
 
         // Current / Next course spotlight
@@ -370,9 +355,7 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
 }
 
 @Composable
-private fun QuickActionTile(
-    icon: ImageVector,
-    label: String,
+private fun QrSignActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -382,17 +365,18 @@ private fun QuickActionTile(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 0.96f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "quickScale"
+        label = "qrActionScale"
     )
     Row(
         modifier = modifier
+            .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(p.surface)
             .clickable(
                 interactionSource = interactionSource,
@@ -402,13 +386,31 @@ private fun QuickActionTile(
                     onClick()
                 }
             )
-            .padding(horizontal = 10.dp, vertical = 13.dp),
+            .padding(horizontal = 18.dp, vertical = 18.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = label, tint = p.accent, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = AppIcons.QrScan,
+                contentDescription = "扫码签到",
+                tint = p.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "扫码签到",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = p.ink
+        )
     }
 }
 
