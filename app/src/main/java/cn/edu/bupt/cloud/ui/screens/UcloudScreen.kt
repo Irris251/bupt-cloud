@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.domain.PendingUploadFile
 import cn.edu.bupt.cloud.domain.UcloudTodo
+import cn.edu.bupt.cloud.network.DeadlineUrgency
+import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
@@ -345,6 +347,29 @@ private fun UcloudTodoCard(todo: UcloudTodo, onClick: () -> Unit) {
                             text = "未批改",
                             fontSize = 11.sp,
                             color = p.ink3
+                        )
+                    }
+                } else {
+                    val countdown = remember(todo.endTime) {
+                        UcloudClient.evaluateDeadlineCountdown(todo.endTime)
+                    }
+                    if (countdown != null) {
+                        val (fg, bg) = when (countdown.urgency) {
+                            DeadlineUrgency.CRITICAL -> p.danger to p.dangerSoft
+                            DeadlineUrgency.SOON -> p.warn to p.warnSoft
+                            DeadlineUrgency.NORMAL -> p.accent to p.accentSoft
+                            DeadlineUrgency.RELAXED -> p.ok to p.okSoft
+                        }
+                        Text(
+                            text = countdown.label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg,
+                            style = TabularStyle,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(bg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }

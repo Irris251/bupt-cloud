@@ -34,6 +34,8 @@ import cn.edu.bupt.cloud.domain.CourseSlot
 import cn.edu.bupt.cloud.domain.LocalTodo
 import cn.edu.bupt.cloud.domain.SchedulePlanner
 import cn.edu.bupt.cloud.domain.TodoRecurrence
+import cn.edu.bupt.cloud.network.DeadlineUrgency
+import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainTab
 import cn.edu.bupt.cloud.ui.MainViewModel
@@ -340,12 +342,39 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
                         }
                         if (item.endTime.isNotBlank()) {
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = item.endTime.take(16).removePrefix("${today.year}-"),
-                                fontSize = 11.sp,
-                                color = p.warn,
-                                style = TabularStyle
-                            )
+                            val countdown = remember(item.endTime) {
+                                UcloudClient.evaluateDeadlineCountdown(item.endTime)
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (countdown != null) {
+                                    val (fg, bg) = when (countdown.urgency) {
+                                        DeadlineUrgency.CRITICAL -> p.danger to p.dangerSoft
+                                        DeadlineUrgency.SOON -> p.warn to p.warnSoft
+                                        DeadlineUrgency.NORMAL -> p.accent to p.accentSoft
+                                        DeadlineUrgency.RELAXED -> p.ok to p.okSoft
+                                    }
+                                    Text(
+                                        text = countdown.label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fg,
+                                        style = TabularStyle,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(bg)
+                                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                                Text(
+                                    text = item.endTime.take(16).removePrefix("${today.year}-"),
+                                    fontSize = 10.5.sp,
+                                    color = p.ink3,
+                                    style = TabularStyle
+                                )
+                            }
                         }
                     }
                 }

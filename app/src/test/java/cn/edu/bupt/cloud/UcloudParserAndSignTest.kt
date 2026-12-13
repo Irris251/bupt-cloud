@@ -6,6 +6,7 @@ import cn.edu.bupt.cloud.domain.UcloudAssignmentDetail
 import cn.edu.bupt.cloud.domain.UcloudAttachment
 import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudTodo
+import cn.edu.bupt.cloud.network.DeadlineUrgency
 import cn.edu.bupt.cloud.network.UcloudClient
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -13,6 +14,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class UcloudParserAndSignTest {
 
@@ -190,5 +192,34 @@ class UcloudParserAndSignTest {
         assertEquals("2026-12-12 18:00", d2.submitTime)
         assertEquals(1, d2.attachments.size)
         assertEquals("r2", d2.submittedAttachments[0].resourceId)
+    }
+
+    @Test
+    fun evaluateDeadlineCountdown_tiersUrgencyByRemainingTime() {
+        val now = LocalDateTime.of(2026, 12, 13, 16, 0)
+
+        val past = UcloudClient.evaluateDeadlineCountdown("2026-12-13 15:00:00", now)
+        assertEquals("已截止", past!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, past.urgency)
+
+        val underHour = UcloudClient.evaluateDeadlineCountdown("2026-12-13 16:45", now)
+        assertEquals("不足 1 小时", underHour!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, underHour.urgency)
+
+        val hoursLeft = UcloudClient.evaluateDeadlineCountdown("2026-12-13 23:59:59", now)
+        assertEquals("剩 7 小时", hoursLeft!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, hoursLeft.urgency)
+
+        val soon = UcloudClient.evaluateDeadlineCountdown("2026-12-15 23:59", now)
+        assertEquals("剩 2 天", soon!!.label)
+        assertEquals(DeadlineUrgency.SOON, soon.urgency)
+
+        val normal = UcloudClient.evaluateDeadlineCountdown("2026-12-18 23:59", now)
+        assertEquals("剩 5 天", normal!!.label)
+        assertEquals(DeadlineUrgency.NORMAL, normal.urgency)
+
+        val relaxed = UcloudClient.evaluateDeadlineCountdown("2026-12-25 23:59", now)
+        assertEquals("剩 12 天", relaxed!!.label)
+        assertEquals(DeadlineUrgency.RELAXED, relaxed.urgency)
     }
 }
