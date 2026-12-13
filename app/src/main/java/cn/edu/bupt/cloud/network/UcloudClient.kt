@@ -46,13 +46,14 @@ data class QrSignOutcome(
 enum class DeadlineUrgency {
     CRITICAL, // 已截止或不足 24 小时（红色）
     SOON,     // 剩 1-3 天（橙色）
-    NORMAL,   // 剩 4-7 天（蓝色）
+    NORMAL,   // 剩 4-7 天（黄色）
     RELAXED   // 剩 7 天以上（绿色）
 }
 
 data class DeadlineCountdown(
     val label: String,
-    val urgency: DeadlineUrgency
+    val urgency: DeadlineUrgency,
+    val minutesLeft: Long = 0L
 )
 
 /**
@@ -470,22 +471,31 @@ object UcloudClient {
         val hasTime = m.groupValues[4].isNotEmpty()
         val minutesLeft = Duration.between(now, endDt).toMinutes()
         if (minutesLeft < 0L) {
-            return DeadlineCountdown("已截止", DeadlineUrgency.CRITICAL)
+            return DeadlineCountdown("已截止", DeadlineUrgency.CRITICAL, minutesLeft)
         }
         if (minutesLeft < 60L) {
-            return DeadlineCountdown("不足 1 小时", DeadlineUrgency.CRITICAL)
+            val m = minutesLeft.coerceAtLeast(1L)
+            return DeadlineCountdown("${m}分钟", DeadlineUrgency.CRITICAL, minutesLeft)
         }
         if (minutesLeft < 24L * 60L) {
-            val label = if (!hasTime) "今天截止" else "剩 ${minutesLeft / 60L} 小时"
-            return DeadlineCountdown(label, DeadlineUrgency.CRITICAL)
+            val h = minutesLeft / 60L
+            val m = minutesLeft % 60L
+            val label = when {
+                !hasTime -> "今天截止"
+                h < 6L && m > 0L -> "${h}小时${m}分"
+                else -> "${h}小时"
+            }
+            return DeadlineCountdown(label, DeadlineUrgency.CRITICAL, minutesLeft)
         }
-        val days = ChronoUnit.DAYS.between(now.toLocalDate(), endDt.toLocalDate()).coerceAtLeast(1L)
+        val days = minutesLeft / (24L * 60L)
+        val remHours = (minutesLeft % (24L * 60L)) / 60L
+        val label = if (remHours > 0L) "${days}天${remHours}时" else "${days}天"
         val urgency = when {
             days <= 3L -> DeadlineUrgency.SOON
-            days <= 7L -> DeadlineUrgency.NORMAL
+            days < 6L -> DeadlineUrgency.NORMAL
             else -> DeadlineUrgency.RELAXED
         }
-        return DeadlineCountdown("剩 ${days} 天", urgency)
+        return DeadlineCountdown(label, urgency, minutesLeft)
     }
 
     fun fetchCourseHomeworks(inSession: UcloudSession, course: UcloudCourse): Pair<UcloudSession, List<UcloudTodo>> {

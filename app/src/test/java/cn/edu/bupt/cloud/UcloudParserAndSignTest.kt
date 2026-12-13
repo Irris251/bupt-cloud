@@ -8,6 +8,7 @@ import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudTodo
 import cn.edu.bupt.cloud.network.DeadlineUrgency
 import cn.edu.bupt.cloud.network.UcloudClient
+import cn.edu.bupt.cloud.ui.theme.deadlineGradientRgb
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -203,23 +204,42 @@ class UcloudParserAndSignTest {
         assertEquals(DeadlineUrgency.CRITICAL, past.urgency)
 
         val underHour = UcloudClient.evaluateDeadlineCountdown("2026-12-13 16:45", now)
-        assertEquals("不足 1 小时", underHour!!.label)
+        assertEquals("45分钟", underHour!!.label)
         assertEquals(DeadlineUrgency.CRITICAL, underHour.urgency)
 
         val hoursLeft = UcloudClient.evaluateDeadlineCountdown("2026-12-13 23:59:59", now)
-        assertEquals("剩 7 小时", hoursLeft!!.label)
+        assertEquals("7小时", hoursLeft!!.label)
         assertEquals(DeadlineUrgency.CRITICAL, hoursLeft.urgency)
 
         val soon = UcloudClient.evaluateDeadlineCountdown("2026-12-15 23:59", now)
-        assertEquals("剩 2 天", soon!!.label)
+        assertEquals("2天7时", soon!!.label)
         assertEquals(DeadlineUrgency.SOON, soon.urgency)
 
+        val exactDays = UcloudClient.evaluateDeadlineCountdown("2026-12-16 16:00", now)
+        assertEquals("3天", exactDays!!.label)
+        assertEquals(DeadlineUrgency.SOON, exactDays.urgency)
+
         val normal = UcloudClient.evaluateDeadlineCountdown("2026-12-18 23:59", now)
-        assertEquals("剩 5 天", normal!!.label)
+        assertEquals("5天7时", normal!!.label)
         assertEquals(DeadlineUrgency.NORMAL, normal.urgency)
 
         val relaxed = UcloudClient.evaluateDeadlineCountdown("2026-12-25 23:59", now)
-        assertEquals("剩 12 天", relaxed!!.label)
+        assertEquals("12天7时", relaxed!!.label)
         assertEquals(DeadlineUrgency.RELAXED, relaxed.urgency)
+
+        // 仅日期格式（如个人待办未设置具体时刻）
+        val todayDateOnly = UcloudClient.evaluateDeadlineCountdown("2026-12-13", now)
+        assertEquals("今天截止", todayDateOnly!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, todayDateOnly.urgency)
+
+        // 连续红 -> 橙 -> 黄 -> 绿渐变色校验（6 天及以上全绿）
+        assertEquals(0xFFDC2626.toInt(), deadlineGradientRgb(-30L, isDark = false))
+        assertEquals(0xFFDC2626.toInt(), deadlineGradientRgb(0L, isDark = false))
+        assertEquals(0xFFCA8A04.toInt(), deadlineGradientRgb(3L * 24 * 60, isDark = false))
+        assertEquals(0xFF059669.toInt(), deadlineGradientRgb(6L * 24 * 60, isDark = false))
+        assertEquals(0xFF059669.toInt(), deadlineGradientRgb(12L * 24 * 60, isDark = false))
+
+        assertEquals(0xFFF87171.toInt(), deadlineGradientRgb(0L, isDark = true))
+        assertEquals(0xFF34D399.toInt(), deadlineGradientRgb(6L * 24 * 60, isDark = true))
     }
 }
