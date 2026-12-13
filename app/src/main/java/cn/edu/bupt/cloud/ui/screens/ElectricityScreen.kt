@@ -5,8 +5,8 @@ import android.net.Uri
 import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -34,19 +34,57 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import cn.edu.bupt.cloud.domain.DormBuilding
 import cn.edu.bupt.cloud.network.ElectricityClient
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmbeddedAuthWebView
 import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
-import cn.edu.bupt.cloud.ui.components.FilterChip
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
+import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.components.rememberWebViewController
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
+
+private data class DormZoneGroup(
+    val label: String,
+    val buildings: List<DormBuilding>
+)
+
+private fun dormZoneGroupsForArea(areaId: Int): List<DormZoneGroup> {
+    val all = ElectricityClient.buildingsForArea(areaId)
+    return if (areaId == 2) {
+        listOf(
+            DormZoneGroup("雁北园", all.filter { it.name.contains("雁北") }),
+            DormZoneGroup("雁南园", all.filter { it.name.contains("雁南") }),
+            DormZoneGroup("雁西园", all.filter { it.name.contains("雁西") })
+        ).filter { it.buildings.isNotEmpty() }
+    } else {
+        val g1 = all.filter { it.shortLabel in setOf("学一楼", "学二楼", "学三楼", "学四楼", "学五楼", "学六楼") }
+        val g2 = all.filter { it.shortLabel in setOf("学八楼", "学九楼", "学十楼", "学十一楼") }
+        val g3 = all.filter { b -> b !in g1 && b !in g2 }
+        listOf(
+            DormZoneGroup("学一 ~ 学六", g1),
+            DormZoneGroup("学八 ~ 学十一", g2),
+            DormZoneGroup("学二十九", g3)
+        ).filter { it.buildings.isNotEmpty() }
+    }
+}
+
+private fun compactBuildingLabel(building: DormBuilding, zoneLabel: String): String {
+    val base = building.shortLabel
+    return when {
+        zoneLabel.startsWith("雁北") -> base.removePrefix("雁北")
+        zoneLabel.startsWith("雁南") -> base.removePrefix("雁南")
+        zoneLabel.startsWith("雁西") -> base.removePrefix("雁西")
+        else -> base
+    }
+}
 
 @Composable
 fun ElectricityScreen(
@@ -58,6 +96,7 @@ fun ElectricityScreen(
     val context = LocalContext.current
     val view = LocalView.current
     var showRechargeWeb by remember { mutableStateOf(false) }
+    var showBindDialog by remember { mutableStateOf(false) }
 
     val isShahe = state.elecAreaId == 2
     val rechargeUrl = ElectricityClient.rechargeUrlForArea(state.elecAreaId)
@@ -192,15 +231,16 @@ fun ElectricityScreen(
         return
     }
 
-    val buildings = remember(state.elecAreaId) { ElectricityClient.buildingsForArea(state.elecAreaId) }
     val selectedBuilding = remember(state.elecBuildingId, state.elecAreaId) {
         ElectricityClient.findBuilding(state.elecBuildingId, state.elecAreaId)
     }
+    val isBound = state.elecRoom.isNotBlank()
 
+    // 每次进入页面时，只要已绑定宿舍，默认自动查询最新电费
     LaunchedEffect(Unit) {
         val canAutoQuery = state.elecRoom.isNotBlank() &&
             (state.elecAreaId == 2 || state.ucloudSession.username.isNotBlank())
-        if (canAutoQuery && !state.loadingElec && state.elecInfo == null && state.elecError.isEmpty()) {
+        if (canAutoQuery && !state.loadingElec) {
             vm.queryElectricity()
         }
     }
@@ -214,24 +254,7 @@ fun ElectricityScreen(
     ) {
         ToolSubHeader(
             title = "宿舍电费",
-            onBack = onBack,
-            trailing = {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(p.accentSoft)
-                        .clickable {
-                            Haptics.medium(context, view)
-                            showRechargeWeb = true
-                        }
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(AppIcons.FlashOn, contentDescription = null, tint = p.accent, modifier = Modifier.size(14.dp))
-                    Text("在线充值", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
-                }
-            }
+            onBack = onBack
         )
 
         Column(
@@ -240,8 +263,92 @@ fun ElectricityScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Balance Hero Card
+            // 1. 始终保持在最上方：我的宿舍绑定卡片
+            if (isBound) {
+                HairlineCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = if (isShahe) "我的宿舍 · 沙河校区" else "我的宿舍 · 西土城校区",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.accent
+                            )
+                            Text(
+                                text = "${selectedBuilding.shortLabel}  ${state.elecRoom}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TabularStyle
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "更换",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink2,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.surfaceMuted)
+                                .clickable {
+                                    Haptics.light(context, view)
+                                    showBindDialog = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            } else {
+                HairlineCard {
+                    Text("绑定我的宿舍", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "绑定宿舍楼与房间号后，自动识别楼层，每次进入页面默认查询剩余电费。",
+                        fontSize = 12.sp,
+                        color = p.ink3
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            Haptics.medium(context, view)
+                            showBindDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("去绑定宿舍")
+                    }
+                }
+            }
+
+            // 2. 下方：宿舍电费结果卡片
             val info = state.elecInfo
+            if (isBound && info == null && state.loadingElec) {
+                HairlineCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = p.accent
+                        )
+                        Text("正在查询宿舍电费…", fontSize = 13.5.sp, color = p.ink2)
+                    }
+                }
+            }
+
             if (info != null) {
                 HairlineCard(containerColor = if (info.isLowBalance) p.dangerSoft else p.surface) {
                     Row(
@@ -272,16 +379,47 @@ fun ElectricityScreen(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (info.isLowBalance) "余额不足" else "电量正常",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (info.isLowBalance) p.danger else p.ok,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (info.isLowBalance) p.surface else p.okSoft)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (info.isLowBalance) "余额不足" else "电量正常",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (info.isLowBalance) p.danger else p.ok,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (info.isLowBalance) p.surface else p.okSoft)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (info.isLowBalance) p.surface else p.surfaceMuted)
+                                    .clickable(enabled = !state.loadingElec) {
+                                        Haptics.light(context, view)
+                                        vm.queryElectricity()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (state.loadingElec) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = p.accent
+                                    )
+                                } else {
+                                    Icon(
+                                        AppIcons.Refresh,
+                                        contentDescription = "刷新电费",
+                                        tint = p.accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -341,7 +479,7 @@ fun ElectricityScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = {
                             Haptics.medium(context, view)
@@ -350,117 +488,6 @@ fun ElectricityScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (isShahe) "去沙河公寓电费平台在线充值" else "去北邮电费平台在线充值")
-                    }
-                }
-            }
-
-            // Dormitory selector & query card
-            HairlineCard {
-                Text("选择宿舍楼与房间号", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                Text(
-                    text = if (isShahe) {
-                        "自动记住上次查询配置，直连 shgyfk.bupt.edu.cn（免统一认证登录）"
-                    } else {
-                        "自动记住上次查询配置，直连 app.bupt.edu.cn"
-                    },
-                    fontSize = 11.5.sp,
-                    color = p.ink3
-                )
-                Spacer(Modifier.height(10.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        label = "沙河校区",
-                        selected = isShahe,
-                        onClick = {
-                            val first = ElectricityClient.buildingsForArea(2).first()
-                            vm.updateDormSelection(2, first.id, "", state.elecRoom)
-                        }
-                    )
-                    FilterChip(
-                        label = "西土城校区",
-                        selected = !isShahe,
-                        onClick = {
-                            val first = ElectricityClient.buildingsForArea(1).first()
-                            vm.updateDormSelection(1, first.id, "", state.elecRoom)
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    buildings.forEach { b ->
-                        FilterChip(
-                            label = b.shortLabel,
-                            selected = selectedBuilding.id == b.id,
-                            onClick = { vm.updateDormSelection(state.elecAreaId, b.id, "", state.elecRoom) }
-                        )
-                    }
-                }
-
-                if (selectedBuilding.defaultFloors.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            label = "自动识别楼层",
-                            selected = state.elecFloor.isBlank(),
-                            onClick = { vm.updateDormSelection(state.elecAreaId, selectedBuilding.id, "", state.elecRoom) }
-                        )
-                        selectedBuilding.defaultFloors.forEach { fl ->
-                            FilterChip(
-                                label = fl,
-                                selected = state.elecFloor == fl,
-                                onClick = { vm.updateDormSelection(state.elecAreaId, selectedBuilding.id, fl, state.elecRoom) }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                MiuixSearchBar(
-                    value = state.elecRoom,
-                    onValueChange = { vm.updateDormSelection(state.elecAreaId, selectedBuilding.id, state.elecFloor, it) },
-                    placeholder = "输入宿舍房间号（如 203 / 512）",
-                    containerColor = p.surfaceMuted
-                )
-
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            Haptics.medium(context, view)
-                            vm.queryElectricity()
-                        },
-                        enabled = !state.loadingElec,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (state.loadingElec) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = p.surface)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text("查询电费")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            Haptics.light(context, view)
-                            showRechargeWeb = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("网页端充值")
                     }
                 }
             }
@@ -479,6 +506,217 @@ fun ElectricityScreen(
                         }
                     }
                 )
+            }
+        }
+    }
+
+    if (showBindDialog) {
+        DormBindDialog(
+            initialAreaId = state.elecAreaId,
+            initialBuildingId = selectedBuilding.id,
+            initialRoom = state.elecRoom,
+            onDismiss = { showBindDialog = false },
+            onConfirm = { areaId, buildingId, room ->
+                showBindDialog = false
+                vm.bindDormAndQuery(areaId, buildingId, room)
+            }
+        )
+    }
+}
+
+@Composable
+private fun DormBindDialog(
+    initialAreaId: Int,
+    initialBuildingId: String,
+    initialRoom: String,
+    onDismiss: () -> Unit,
+    onConfirm: (areaId: Int, buildingId: String, room: String) -> Unit
+) {
+    val p = LocalCloudPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    var areaId by remember { mutableIntStateOf(if (initialAreaId == 1) 1 else 2) }
+    val groups = remember(areaId) { dormZoneGroupsForArea(areaId) }
+    val initZoneIdx = remember(groups, initialBuildingId) {
+        groups.indexOfFirst { g -> g.buildings.any { it.id == initialBuildingId } }.coerceAtLeast(0)
+    }
+    var selectedZoneIdx by remember(areaId) { mutableIntStateOf(initZoneIdx) }
+    val currentGroup = groups.getOrElse(selectedZoneIdx) { groups.first() }
+    var selectedBuildingId by remember(areaId, selectedZoneIdx) {
+        val existing = currentGroup.buildings.firstOrNull { it.id == initialBuildingId }
+        mutableStateOf(existing?.id ?: currentGroup.buildings.first().id)
+    }
+    var roomText by remember { mutableStateOf(initialRoom) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(p.surface)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("绑定我的宿舍", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.surfaceMuted)
+                        .clickable {
+                            Haptics.light(context, view)
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(AppIcons.Close, contentDescription = "关闭", tint = p.ink2, modifier = Modifier.size(15.dp))
+                }
+            }
+
+            // 上方：校区切换
+            SegmentedTabs(
+                options = listOf("沙河校区", "西土城校区"),
+                selectedIndex = if (areaId == 2) 0 else 1,
+                onSelect = { idx ->
+                    areaId = if (idx == 0) 2 else 1
+                }
+            )
+
+            // 中部：左列宿舍区，右列宿舍楼
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(216.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, p.border, RoundedCornerShape(14.dp))
+            ) {
+                // 左列：宿舍区
+                Column(
+                    modifier = Modifier
+                        .weight(0.40f)
+                        .fillMaxHeight()
+                        .background(p.surfaceMuted)
+                        .verticalScroll(rememberScrollState())
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    groups.forEachIndexed { idx, group ->
+                        val active = idx == selectedZoneIdx
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) p.surface else p.surfaceMuted)
+                                .clickable {
+                                    Haptics.light(context, view)
+                                    selectedZoneIdx = idx
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = group.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) p.accent else p.ink2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // 右列：宿舍楼标号
+                Column(
+                    modifier = Modifier
+                        .weight(0.60f)
+                        .fillMaxHeight()
+                        .background(p.surface)
+                        .verticalScroll(rememberScrollState())
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    currentGroup.buildings.forEach { b ->
+                        val active = b.id == selectedBuildingId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) p.accentSoft else p.surface)
+                                .clickable {
+                                    Haptics.light(context, view)
+                                    selectedBuildingId = b.id
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = compactBuildingLabel(b, currentGroup.label),
+                                fontSize = 13.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) p.accent else p.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (active) {
+                                Icon(
+                                    AppIcons.Check,
+                                    contentDescription = null,
+                                    tint = p.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 下方：房间号输入（自动识别楼层）
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("房间号", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = p.ink2)
+                MiuixSearchBar(
+                    value = roomText,
+                    onValueChange = { roomText = it },
+                    placeholder = "输入房间号（如 203 / 512）",
+                    containerColor = p.surfaceMuted
+                )
+            }
+
+            // 底部操作按钮
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        Haptics.light(context, view)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = {
+                        Haptics.medium(context, view)
+                        onConfirm(areaId, selectedBuildingId, roomText.trim())
+                    },
+                    enabled = roomText.trim().isNotEmpty(),
+                    modifier = Modifier.weight(1.4f)
+                ) {
+                    Text("绑定并查询")
+                }
             }
         }
     }

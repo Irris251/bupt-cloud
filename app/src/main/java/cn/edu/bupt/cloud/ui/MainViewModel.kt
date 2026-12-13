@@ -917,6 +917,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun bindDormAndQuery(areaId: Int, buildingId: String, room: String) {
+        val cleanRoom = room.trim()
+        val prev = _state.value
+        val changed = prev.elecAreaId != areaId ||
+            prev.elecBuildingId != buildingId ||
+            prev.elecRoom.trim() != cleanRoom
+        _state.update {
+            it.copy(
+                elecAreaId = areaId,
+                elecBuildingId = buildingId,
+                elecFloor = "",
+                elecRoom = cleanRoom,
+                elecInfo = if (changed) null else it.elecInfo,
+                elecError = ""
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.setMeta("elec_area_id", areaId.toString())
+            db.setMeta("elec_building_id", buildingId)
+            db.setMeta("elec_floor", "")
+            db.setMeta("elec_room", cleanRoom)
+            if (changed) {
+                db.setMeta("elec_last_info", "")
+            }
+        }
+        if (cleanRoom.isNotEmpty()) {
+            queryElectricity()
+        }
+    }
+
     fun queryElectricity() {
         val st = _state.value
         val u = st.ucloudSession.username.trim()
