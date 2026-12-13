@@ -1,6 +1,11 @@
 package cn.edu.bupt.cloud
 
+import cn.edu.bupt.cloud.core.LocalDatabase
+import cn.edu.bupt.cloud.domain.EmptyRoom
+import cn.edu.bupt.cloud.domain.UcloudAssignmentDetail
+import cn.edu.bupt.cloud.domain.UcloudAttachment
 import cn.edu.bupt.cloud.domain.UcloudCourse
+import cn.edu.bupt.cloud.domain.UcloudTodo
 import cn.edu.bupt.cloud.network.UcloudClient
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -117,5 +122,73 @@ class UcloudParserAndSignTest {
         assertEquals("0", UcloudClient.normalizeScoreDisplay("0.00"))
         assertEquals("优", UcloudClient.normalizeScoreDisplay("优"))
         assertEquals("", UcloudClient.normalizeScoreDisplay("-1"))
+    }
+
+    @Test
+    fun mergeCachedGradedHomework_onlyReusesAlreadyGradedAndPreservesFreshness() {
+        val cachedGraded = UcloudTodo(
+            activityId = "a1",
+            title = "实验一",
+            siteName = "数据结构",
+            status = 1,
+            isSubmitted = true,
+            submitTime = "2026-12-09 20:00",
+            score = "95"
+        )
+        // Fresh list confirms status == 1 but omits score -> reuses cached score & submitTime
+        val freshGradedNoScore = cachedGraded.copy(submitTime = "", score = "")
+        val merged = UcloudClient.mergeCachedGradedHomework(freshGradedNoScore, cachedGraded)
+        assertEquals("95", merged.score)
+        assertEquals("2026-12-09 20:00", merged.submitTime)
+
+        // Newly graded (cached was status == 0, fresh is status == 1) -> does NOT reuse old blank/stale data
+        val cachedUngraded = cachedGraded.copy(status = 0, score = "")
+        val mergedNewlyGraded = UcloudClient.mergeCachedGradedHomework(freshGradedNoScore, cachedUngraded)
+        assertEquals("", mergedNewlyGraded.score)
+
+        // Still ungraded (status == 0) -> never reuses score
+        val freshUngraded = cachedGraded.copy(status = 0, score = "")
+        val mergedStillUngraded = UcloudClient.mergeCachedGradedHomework(freshUngraded, cachedGraded)
+        assertEquals("", mergedStillUngraded.score)
+    }
+
+    @Test
+    fun roundTripsEmptyRoomsAndAssignmentDetailCaches() {
+        val roomsCache = LocalDatabase.CachedEmptyRooms(
+            date = "2026-12-13",
+            syncedAt = 1797145600000L,
+            rooms = listOf(EmptyRoom("N103", "教学实验综合楼", 120, listOf(1, 2, 5, 6)))
+        )
+        val decodedRooms = LocalDatabase.decodeEmptyRoomsCache(LocalDatabase.encodeEmptyRoomsCache(roomsCache))
+        assertNotNull(decodedRooms)
+        assertEquals("2026-12-13", decodedRooms!!.date)
+        assertEquals(1, decodedRooms.rooms.size)
+        assertEquals("N103", decodedRooms.rooms[0].name)
+        assertEquals(listOf(1, 2, 5, 6), decodedRooms.rooms[0].freeSlots)
+
+        val detail = UcloudAssignmentDetail(
+            assignmentId = "hw99",
+            title = "期中大作业",
+            contentText = "提交实验报告",
+            beginTime = "2026-12-01",
+            endTime = "2026-12-20",
+            attachments = listOf(UcloudAttachment("r1", "题目.pdf", "pdf", "1.2MB")),
+            isSubmitted = true,
+            submittedContent = "已提交附件",
+            submittedAttachments = listOf(UcloudAttachment("r2", "答案.pdf", "pdf", "800KB")),
+            score = "98",
+            teacherComment = "完成规范",
+            submitTime = "2026-12-12 18:00"
+        )
+        val decodedMap = LocalDatabase.decodeDetailCacheMap(
+            LocalDatabase.encodeDetailCacheMap(mapOf(detail.assignmentId to detail))
+        )
+        val d2 = decodedMap["hw99"]
+        assertNotNull(d2)
+        assertEquals("期中大作业", d2!!.title)
+        assertEquals("98", d2.score)
+        assertEquals("2026-12-12 18:00", d2.submitTime)
+        assertEquals(1, d2.attachments.size)
+        assertEquals("r2", d2.submittedAttachments[0].resourceId)
     }
 }

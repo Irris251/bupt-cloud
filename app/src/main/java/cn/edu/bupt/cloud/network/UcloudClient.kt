@@ -449,9 +449,26 @@ object UcloudClient {
         return session to sorted
     }
 
+    internal fun mergeCachedGradedHomework(
+        fresh: UcloudTodo,
+        cached: UcloudTodo?
+    ): UcloudTodo {
+        if (cached == null) return fresh
+        // 仅当服务端最新列表确认「已批改 (status == 1)」且本地缓存已有分数与提交时间时才复用，
+        // 绝不跳过未提交作业或状态刚从 0(未批改) 变为 1(已批改) 的新批改作业。
+        if (fresh.status == 1 && cached.status == 1) {
+            return fresh.copy(
+                submitTime = fresh.submitTime.ifBlank { cached.submitTime },
+                score = fresh.score.ifBlank { cached.score }
+            )
+        }
+        return fresh
+    }
+
     fun fetchSubmittedHomeworks(
         inSession: UcloudSession,
-        courses: List<UcloudCourse>
+        courses: List<UcloudCourse>,
+        cachedSubmittedById: Map<String, UcloudTodo> = emptyMap()
     ): Pair<UcloudSession, List<UcloudTodo>> {
         val session = ensureSession(inSession)
         if (courses.isEmpty()) return session to emptyList()
@@ -482,9 +499,11 @@ object UcloudClient {
                     }
                 }
             }
-            val rawUnique = futures.flatMap { it.get() }.distinctBy { it.activityId }
+            val rawUnique = futures.flatMap { it.get() }
+                .distinctBy { it.activityId }
+                .map { mergeCachedGradedHomework(it, cachedSubmittedById[it.activityId]) }
 
-            // Enrich submitted items when graded(status==1) and score is missing, or submitTime is missing
+            // Enrich submitted items ONLY when graded(status==1) and score is still missing, or submitTime is missing
             val enrichFutures = rawUnique.map { item ->
                 val needsScore = item.status == 1 && item.score.isBlank()
                 val needsTime = item.submitTime.isBlank()

@@ -80,6 +80,8 @@ data class AppUiState(
     val activeTool: ToolPage = ToolPage.HUB,
     val campusId: String = "04", // 04 Shahe, 01 Xitucheng
     val emptyRooms: List<EmptyRoom> = emptyList(),
+    val roomsSyncedAt: Long = 0L,
+    val roomsFromCache: Boolean = false,
     val selectedRoomSlots: Set<Int> = emptySet(),
     val roomBuildingFilter: String = "",
     val roomMinCapacity: Int = 0,
@@ -137,6 +139,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var roomsJob: Job? = null
     private var ucloudSyncJob: Job? = null
     private var submittedTodosJob: Job? = null
+    private var detailJob: Job? = null
 
     init {
         loadInitialData()
@@ -185,6 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: savedScoreReport?.syncedAt
                 ?: 0L
             val hasExamCache = savedExamsSyncedAt > 0L || savedScoreReport != null || savedExamItems.isNotEmpty()
+            val savedTodayRooms = db.loadTodayEmptyRoomsCache(savedCampus)
 
             _state.update {
                 it.copy(
@@ -195,6 +199,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timetable = tt,
                     selectedWeek = curWeek,
                     campusId = savedCampus,
+                    emptyRooms = savedTodayRooms?.first.orEmpty(),
+                    roomsSyncedAt = savedTodayRooms?.second ?: 0L,
+                    roomsFromCache = savedTodayRooms != null,
                     elecAreaId = elecAreaId,
                     elecBuildingId = savedElecBuilding,
                     elecFloor = savedElecFloor,
@@ -348,13 +355,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 roomBuildingFilter = ""
             )
         }
-        fetchEmptyClassrooms(inferredCampus)
     }
 
     fun setCampus(campusId: String) {
         viewModelScope.launch(Dispatchers.IO) { db.setMeta("default_campus", campusId) }
         _state.update { it.copy(campusId = campusId, roomBuildingFilter = "") }
-        fetchEmptyClassrooms(campusId)
     }
 
     fun toggleRoomSlot(slot: Int) {
@@ -376,7 +381,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun fetchEmptyClassrooms(
         targetCampus: String = _state.value.campusId,
-        forceRelogin: Boolean = false
+        forceRelogin: Boolean = false,
+        forceRefresh: Boolean = false
     ) {
         val creds = _state.value.jwglCreds
         if (creds.username.isBlank() || creds.password.isBlank()) {
@@ -387,25 +393,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         roomsJob?.cancel()
         roomsJob = viewModelScope.launch {
+            var hasCachedForCampus = false
+            if (!forceRefresh && !forceRelogin) {
+                val cached = withContext(Dispatchers.IO) { db.loadTodayEmptyRoomsCache(targetCampus) }
+                if (cached != null) {
+                    val (cachedRooms, cachedAt) = cached
+                    hasCachedForCampus = true
+                    _state.update {
+                        it.copy(
+                            emptyRooms = cachedRooms,
+                            roomsSyncedAt = cachedAt,
+                            roomsFromCache = true,
+                            roomsError = "",
+                            loadingRooms = false
+                        )
+                    }
+                    // 当日 1 小时内直接复用缓存，免重复请求
+                    if (System.currentTimeMillis() - cachedAt < ROOMS_CACHE_TTL_MS) {
+                        return@launch
+                    }
+                }
+            }
+
             _state.update { it.copy(loadingRooms = true, roomsError = "") }
             try {
-                val (c2, rooms) = withContext(Dispatchers.IO) {
+                val (c2, rooms, syncedAt) = withContext(Dispatchers.IO) {
                     val pair = JwglMobileClient.fetchTodayClassrooms(creds, targetCampus, forceRelogin)
                     vault.saveJwgl(pair.first)
-                    pair
+                    val now = System.currentTimeMillis()
+                    if (pair.second.isNotEmpty()) {
+                        db.saveTodayEmptyRoomsCache(targetCampus, pair.second, syncedAt = now)
+                    }
+                    Triple(pair.first, pair.second, now)
                 }
                 _state.update {
                     it.copy(
                         loadingRooms = false,
                         jwglCreds = c2,
                         emptyRooms = rooms,
+                        roomsSyncedAt = syncedAt,
+                        roomsFromCache = false,
                         roomsError = if (rooms.isEmpty()) "今日暂无可用空教室数据" else ""
                     )
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update {
-                    it.copy(loadingRooms = false, roomsError = e.message ?: "空教室查询失败")
+                    it.copy(
+                        loadingRooms = false,
+                        roomsError = if (hasCachedForCampus) "" else (e.message ?: "空教室查询失败")
+                    )
                 }
             }
         }
@@ -553,10 +590,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         undoneTodos: List<UcloudTodo>
     ) {
         submittedTodosJob?.cancel()
+        val cachedSubmittedById = _state.value.ucloudSubmittedTodos.associateBy { it.activityId }
         submittedTodosJob = viewModelScope.launch {
             try {
                 val (s3, submitted) = withContext(Dispatchers.IO) {
-                    val res = UcloudClient.fetchSubmittedHomeworks(session, courses)
+                    val res = UcloudClient.fetchSubmittedHomeworks(session, courses, cachedSubmittedById)
                     vault.saveUcloud(res.first)
                     db.saveUcloudTodos(undoneTodos + res.second)
                     res
@@ -576,12 +614,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openAssignmentDetail(assignmentId: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(loadingDetail = true, activeDetail = null) }
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { db.loadUcloudDetailCache(assignmentId) }
+            if (cached != null) {
+                // 先秒开本地缓存，随后后台静默拉取最新题目、批改分数与评语
+                _state.update { it.copy(loadingDetail = false, activeDetail = cached) }
+            } else {
+                _state.update { it.copy(loadingDetail = true, activeDetail = null) }
+            }
             try {
                 val (s2, detail) = withContext(Dispatchers.IO) {
                     val res = UcloudClient.fetchAssignmentDetail(_state.value.ucloudSession, assignmentId)
                     vault.saveUcloud(res.first)
+                    db.saveUcloudDetailCache(res.second)
                     res
                 }
                 _state.update { cur ->
@@ -589,6 +635,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cur.ucloudSubmittedTodos.map { item ->
                             if (item.activityId == assignmentId) {
                                 item.copy(
+                                    status = if (detail.score.isNotBlank()) 1 else item.status,
                                     submitTime = detail.submitTime.ifBlank { item.submitTime },
                                     score = detail.score.ifBlank { item.score }
                                 )
@@ -603,14 +650,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: Throwable) {
-                _state.update {
-                    it.copy(loadingDetail = false, snackbarMessage = e.message ?: "加载作业详情失败")
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (cached == null) {
+                    _state.update {
+                        it.copy(loadingDetail = false, snackbarMessage = e.message ?: "加载作业详情失败")
+                    }
                 }
             }
         }
     }
 
     fun closeAssignmentDetail() {
+        detailJob?.cancel()
         _state.update { it.copy(activeDetail = null, loadingDetail = false, uploadProgressText = "") }
     }
 
@@ -837,6 +888,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ElectricityClient.clearSession()
             vault.clearAll()
             db.clearAllTables()
+            try {
+                java.io.File(ctx.cacheDir, "preview_cache").deleteRecursively()
+            } catch (_: Throwable) {
+            }
             loadInitialData()
             toast("已清除所有本地账号凭据与缓存数据")
         }
@@ -1015,6 +1070,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val note: String,
         val syncedAt: Long
     )
+
+    companion object {
+        private const val ROOMS_CACHE_TTL_MS = 60L * 60L * 1000L // 1 hour
+    }
 
     private fun encodeElectricityInfo(info: ElectricityInfo): String = JSONObject().apply {
         put("surplus", info.surplus)

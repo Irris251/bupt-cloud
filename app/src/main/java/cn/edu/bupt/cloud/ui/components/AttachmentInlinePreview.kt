@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,9 +57,11 @@ import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.Charset
+import java.security.MessageDigest
 
 sealed class InlineFilePreview {
     data object Loading : InlineFilePreview()
@@ -79,6 +82,65 @@ private val TEXT_EXTS = setOf(
 private const val MAX_INLINE_TEXT_BYTES = 2 * 1024 * 1024
 private const val MAX_INLINE_TEXT_CHARS = 40_000
 private const val MAX_PDF_PAGES = 12
+private const val MAX_PREVIEW_DISK_CACHE_BYTES = 30L * 1024L * 1024L
+
+private fun previewCacheDir(context: Context): File =
+    File(context.cacheDir, "preview_cache").apply { mkdirs() }
+
+private fun previewCacheFile(context: Context, resourceId: String, ext: String): File {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(resourceId.toByteArray(Charsets.UTF_8))
+        .take(12)
+        .joinToString("") { "%02x".format(it) }
+    val safeExt = ext.filter { it.isLetterOrDigit() }.ifEmpty { "bin" }
+    return File(previewCacheDir(context), "res_${digest}.$safeExt")
+}
+
+private fun writeAndTrimPreviewCache(context: Context, target: File, bytes: ByteArray) {
+    try {
+        target.parentFile?.mkdirs()
+        target.writeBytes(bytes)
+        target.setLastModified(System.currentTimeMillis())
+        val dir = previewCacheDir(context)
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }.orEmpty()
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total <= MAX_PREVIEW_DISK_CACHE_BYTES) break
+            if (f.absolutePath == target.absolutePath) continue
+            val len = f.length()
+            if (f.delete()) total -= len
+        }
+    } catch (_: Throwable) {
+    }
+}
+
+private fun decodeCachedAttachment(file: File, ext: String): InlineFilePreview? {
+    if (!file.isFile || file.length() <= 0L) return null
+    return try {
+        file.setLastModified(System.currentTimeMillis())
+        when {
+            ext in IMAGE_EXTS -> {
+                val bytes = file.readBytes()
+                decodeSampledBitmap(bytes)?.let { InlineFilePreview.ImageContent(it, externalUrl = null) }
+            }
+            ext == "pdf" -> {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    val (pages, total) = renderPdfDescriptor(pfd)
+                    InlineFilePreview.PdfContent(pages, total, externalUrl = null)
+                }
+            }
+            ext in TEXT_EXTS -> {
+                val bytes = file.readBytes()
+                val (text, truncated) = decodeSmartText(bytes)
+                InlineFilePreview.TextContent(text, truncated, externalUrl = null)
+            }
+            else -> null
+        }
+    } catch (_: Throwable) {
+        file.delete()
+        null
+    }
+}
 
 private fun resolveExt(fileName: String, explicitExt: String = ""): String {
     val cleanExplicit = explicitExt.trim().trimStart('.').lowercase()
@@ -158,22 +220,32 @@ suspend fun loadRemoteAttachmentPreview(
     context: Context,
     session: UcloudSession,
     attachment: UcloudAttachment,
-    onSessionUpdated: (UcloudSession) -> Unit
+    onSessionUpdated: (UcloudSession) -> Unit,
+    forceReload: Boolean = false
 ): InlineFilePreview = withContext(Dispatchers.IO) {
     var previewUrl: String? = null
     try {
+        val ext = resolveExt(attachment.name, attachment.ext)
+        val cacheable = attachment.resourceId.isNotBlank() && (ext in IMAGE_EXTS || ext == "pdf" || ext in TEXT_EXTS)
+        val cacheFile = if (cacheable) previewCacheFile(context, attachment.resourceId, ext) else null
+
+        // 优先命中本地 30MB 磁盘 LRU 缓存（同一 resourceId 对应不可变原文件，二次展开免网络秒开）
+        if (!forceReload && cacheFile != null) {
+            decodeCachedAttachment(cacheFile, ext)?.let { return@withContext it }
+        }
+
         val (s1, url) = UcloudClient.fetchPreviewUrl(session, attachment.resourceId)
         previewUrl = url
         if (s1 != session) onSessionUpdated(s1)
 
-        val ext = resolveExt(attachment.name, attachment.ext)
         when {
             ext in IMAGE_EXTS -> {
                 val (s2, resp) = UcloudClient.downloadPreviewBytes(s1, url)
                 if (s2 != s1) onSessionUpdated(s2)
                 if (resp.code in 200..299 && resp.bytes.isNotEmpty() && !looksLikeHtmlPage(resp.contentType, resp.bytes)) {
-                    decodeSampledBitmap(resp.bytes)?.let {
-                        return@withContext InlineFilePreview.ImageContent(it, url)
+                    decodeSampledBitmap(resp.bytes)?.let { bmp ->
+                        if (cacheFile != null) writeAndTrimPreviewCache(context, cacheFile, resp.bytes)
+                        return@withContext InlineFilePreview.ImageContent(bmp, url)
                     }
                 }
                 InlineFilePreview.WebContent(url)
@@ -182,10 +254,9 @@ suspend fun loadRemoteAttachmentPreview(
                 val (s2, resp) = UcloudClient.downloadPreviewBytes(s1, url)
                 if (s2 != s1) onSessionUpdated(s2)
                 if (resp.code in 200..299 && looksLikePdf(resp.bytes)) {
-                    val cacheDir = File(context.cacheDir, "preview_cache").apply { mkdirs() }
-                    val tmpFile = File(cacheDir, "pdf_${attachment.resourceId.hashCode()}.pdf")
-                    tmpFile.writeBytes(resp.bytes)
-                    ParcelFileDescriptor.open(tmpFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    val targetFile = cacheFile ?: File(previewCacheDir(context), "pdf_${attachment.resourceId.hashCode()}.pdf")
+                    writeAndTrimPreviewCache(context, targetFile, resp.bytes)
+                    ParcelFileDescriptor.open(targetFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                         val (pages, total) = renderPdfDescriptor(pfd)
                         return@withContext InlineFilePreview.PdfContent(pages, total, url)
                     }
@@ -199,6 +270,7 @@ suspend fun loadRemoteAttachmentPreview(
                 if (resp.code in 200..299 && resp.bytes.isNotEmpty() &&
                     (allowHtml || !looksLikeHtmlPage(resp.contentType, resp.bytes))
                 ) {
+                    if (cacheFile != null) writeAndTrimPreviewCache(context, cacheFile, resp.bytes)
                     val (text, truncated) = decodeSmartText(resp.bytes)
                     return@withContext InlineFilePreview.TextContent(text, truncated, url)
                 }
@@ -264,6 +336,7 @@ fun ExpandableRemoteAttachmentItem(
     accentSoftBg: Boolean = true
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var expanded by remember(attachment.resourceId) { mutableStateOf(false) }
     var preview by remember(attachment.resourceId) { mutableStateOf<InlineFilePreview?>(null) }
     var reloadNonce by remember(attachment.resourceId) { mutableStateOf(0) }
@@ -271,7 +344,13 @@ fun ExpandableRemoteAttachmentItem(
     LaunchedEffect(expanded, reloadNonce) {
         if (expanded && (preview == null || preview is InlineFilePreview.Error)) {
             preview = InlineFilePreview.Loading
-            preview = loadRemoteAttachmentPreview(context, session, attachment, onSessionUpdated)
+            preview = loadRemoteAttachmentPreview(
+                context = context,
+                session = session,
+                attachment = attachment,
+                onSessionUpdated = onSessionUpdated,
+                forceReload = reloadNonce > 0
+            )
         }
     }
 
@@ -296,16 +375,33 @@ fun ExpandableRemoteAttachmentItem(
             reloadNonce++
         },
         onOpenExternal = { urlOrUri ->
-            val target = urlOrUri ?: return@ExpandableAttachmentShell
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!urlOrUri.isNullOrBlank()) {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlOrUri)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (_: Throwable) {
                 }
-                context.startActivity(intent)
-            } catch (_: Throwable) {
+            } else {
+                // 磁盘缓存命中时按需即时获取一次新鲜预览链接再外部打开
+                scope.launch {
+                    try {
+                        val (s1, freshUrl) = withContext(Dispatchers.IO) {
+                            UcloudClient.fetchPreviewUrl(session, attachment.resourceId)
+                        }
+                        if (s1 != session) onSessionUpdated(s1)
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(freshUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         },
-        onRemove = null
+        onRemove = null,
+        alwaysAllowExternal = true
     )
 }
 
@@ -362,7 +458,8 @@ private fun ExpandableAttachmentShell(
     onToggle: () -> Unit,
     onRetry: () -> Unit,
     onOpenExternal: (String?) -> Unit,
-    onRemove: (() -> Unit)?
+    onRemove: (() -> Unit)?,
+    alwaysAllowExternal: Boolean = false
 ) {
     val p = LocalCloudPalette.current
     val context = LocalContext.current
@@ -487,7 +584,8 @@ private fun ExpandableAttachmentShell(
                     is InlineFilePreview.Error -> preview.fallbackUrl
                     else -> null
                 }
-                if (canFullscreen || externalTarget != null) {
+                val showExternalBtn = externalTarget != null || (alwaysAllowExternal && canFullscreen)
+                if (canFullscreen || showExternalBtn) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -509,7 +607,7 @@ private fun ExpandableAttachmentShell(
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
-                        if (externalTarget != null) {
+                        if (showExternalBtn) {
                             Spacer(Modifier.width(8.dp))
                             Row(
                                 modifier = Modifier

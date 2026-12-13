@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import cn.edu.bupt.cloud.domain.CourseScore
 import cn.edu.bupt.cloud.domain.CourseSlot
+import cn.edu.bupt.cloud.domain.EmptyRoom
 import cn.edu.bupt.cloud.domain.ExamItem
 import cn.edu.bupt.cloud.domain.LocalEvent
 import cn.edu.bupt.cloud.domain.LocalTodo
@@ -14,6 +15,8 @@ import cn.edu.bupt.cloud.domain.ScoreReport
 import cn.edu.bupt.cloud.domain.SignInLog
 import cn.edu.bupt.cloud.domain.SubTask
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
+import cn.edu.bupt.cloud.domain.UcloudAssignmentDetail
+import cn.edu.bupt.cloud.domain.UcloudAttachment
 import cn.edu.bupt.cloud.domain.UcloudCourse
 import cn.edu.bupt.cloud.domain.UcloudTodo
 import org.json.JSONArray
@@ -468,6 +471,45 @@ class LocalDatabase(context: Context) :
         setMeta("exams_synced_at", timestampMs.toString())
     }
 
+    fun loadTodayEmptyRoomsCache(
+        campusId: String,
+        today: LocalDate = LocalDate.now()
+    ): Pair<List<EmptyRoom>, Long>? {
+        val decoded = decodeEmptyRoomsCache(getMeta("empty_rooms_cache_$campusId")) ?: return null
+        if (decoded.date != today.toString() || decoded.rooms.isEmpty()) return null
+        return decoded.rooms to decoded.syncedAt
+    }
+
+    fun saveTodayEmptyRoomsCache(
+        campusId: String,
+        rooms: List<EmptyRoom>,
+        date: LocalDate = LocalDate.now(),
+        syncedAt: Long = System.currentTimeMillis()
+    ) {
+        setMeta(
+            "empty_rooms_cache_$campusId",
+            encodeEmptyRoomsCache(CachedEmptyRooms(date.toString(), syncedAt, rooms))
+        )
+    }
+
+    fun loadUcloudDetailCache(assignmentId: String): UcloudAssignmentDetail? {
+        if (assignmentId.isBlank()) return null
+        val map = decodeDetailCacheMap(getMeta("ucloud_detail_cache"))
+        return map[assignmentId]
+    }
+
+    fun saveUcloudDetailCache(detail: UcloudAssignmentDetail) {
+        if (detail.assignmentId.isBlank()) return
+        val map = LinkedHashMap(decodeDetailCacheMap(getMeta("ucloud_detail_cache")))
+        map.remove(detail.assignmentId)
+        map[detail.assignmentId] = detail
+        while (map.size > MAX_CACHED_DETAILS) {
+            val oldestKey = map.keys.firstOrNull() ?: break
+            map.remove(oldestKey)
+        }
+        setMeta("ucloud_detail_cache", encodeDetailCacheMap(map))
+    }
+
     fun clearAllTables() {
         val db = writableDatabase
         db.beginTransaction()
@@ -482,9 +524,16 @@ class LocalDatabase(context: Context) :
         }
     }
 
+    internal data class CachedEmptyRooms(
+        val date: String,
+        val syncedAt: Long,
+        val rooms: List<EmptyRoom>
+    )
+
     companion object {
         private const val DB_NAME = "bupt_cloud_local.db"
         private const val DB_VERSION = 2
+        private const val MAX_CACHED_DETAILS = 40
 
         private fun encodeSubtasks(list: List<SubTask>): String {
             val arr = JSONArray()
@@ -625,6 +674,122 @@ class LocalDatabase(context: Context) :
                 }
             } catch (_: Throwable) {
                 emptyList()
+            }
+        }
+
+        internal fun encodeEmptyRoomsCache(cache: CachedEmptyRooms): String {
+            val arr = JSONArray()
+            cache.rooms.forEach { r ->
+                val slotsArr = JSONArray()
+                r.freeSlots.forEach { slotsArr.put(it) }
+                arr.put(JSONObject().apply {
+                    put("name", r.name)
+                    put("building", r.building)
+                    if (r.capacity != null) put("capacity", r.capacity)
+                    put("freeSlots", slotsArr)
+                })
+            }
+            return JSONObject().apply {
+                put("date", cache.date)
+                put("syncedAt", cache.syncedAt)
+                put("rooms", arr)
+            }.toString()
+        }
+
+        internal fun decodeEmptyRoomsCache(raw: String): CachedEmptyRooms? {
+            if (raw.isBlank()) return null
+            return try {
+                val root = JSONObject(raw)
+                val date = root.optString("date")
+                val syncedAt = root.optLong("syncedAt", 0L)
+                val arr = root.optJSONArray("rooms") ?: JSONArray()
+                val rooms = (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val sArr = o.optJSONArray("freeSlots") ?: JSONArray()
+                    val slots = (0 until sArr.length()).map { sArr.optInt(it) }
+                    EmptyRoom(
+                        name = o.optString("name"),
+                        building = o.optString("building"),
+                        capacity = if (o.has("capacity") && !o.isNull("capacity")) o.optInt("capacity") else null,
+                        freeSlots = slots
+                    )
+                }
+                CachedEmptyRooms(date = date, syncedAt = syncedAt, rooms = rooms)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        internal fun encodeDetailCacheMap(map: Map<String, UcloudAssignmentDetail>): String {
+            fun encodeAttachments(list: List<UcloudAttachment>): JSONArray = JSONArray().apply {
+                list.forEach { a ->
+                    put(JSONObject().apply {
+                        put("resourceId", a.resourceId)
+                        put("name", a.name)
+                        put("ext", a.ext)
+                        put("sizeUnit", a.sizeUnit)
+                    })
+                }
+            }
+            val arr = JSONArray()
+            map.values.forEach { d ->
+                arr.put(JSONObject().apply {
+                    put("assignmentId", d.assignmentId)
+                    put("title", d.title)
+                    put("contentText", d.contentText)
+                    put("beginTime", d.beginTime)
+                    put("endTime", d.endTime)
+                    put("attachments", encodeAttachments(d.attachments))
+                    put("isSubmitted", d.isSubmitted)
+                    put("submittedContent", d.submittedContent)
+                    put("submittedAttachments", encodeAttachments(d.submittedAttachments))
+                    put("score", d.score)
+                    put("teacherComment", d.teacherComment)
+                    put("submitTime", d.submitTime)
+                })
+            }
+            return arr.toString()
+        }
+
+        internal fun decodeDetailCacheMap(raw: String): Map<String, UcloudAssignmentDetail> {
+            if (raw.isBlank()) return emptyMap()
+            fun decodeAttachments(arr: JSONArray?): List<UcloudAttachment> {
+                if (arr == null) return emptyList()
+                return (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    UcloudAttachment(
+                        resourceId = o.optString("resourceId"),
+                        name = o.optString("name"),
+                        ext = o.optString("ext"),
+                        sizeUnit = o.optString("sizeUnit")
+                    )
+                }
+            }
+            return try {
+                val arr = JSONArray(raw)
+                val out = LinkedHashMap<String, UcloudAssignmentDetail>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("assignmentId")
+                    if (id.isBlank()) continue
+                    out[id] = UcloudAssignmentDetail(
+                        assignmentId = id,
+                        title = o.optString("title"),
+                        contentText = o.optString("contentText"),
+                        beginTime = o.optString("beginTime"),
+                        endTime = o.optString("endTime"),
+                        attachments = decodeAttachments(o.optJSONArray("attachments")),
+                        isSubmitted = o.optBoolean("isSubmitted", false),
+                        submittedContent = o.optString("submittedContent"),
+                        submittedAttachments = decodeAttachments(o.optJSONArray("submittedAttachments")),
+                        score = o.optString("score"),
+                        teacherComment = o.optString("teacherComment"),
+                        submitTime = o.optString("submitTime")
+                    )
+                }
+                out
+            } catch (_: Throwable) {
+                emptyMap()
             }
         }
     }

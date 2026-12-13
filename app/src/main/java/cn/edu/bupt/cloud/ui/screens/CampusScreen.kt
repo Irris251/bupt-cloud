@@ -25,8 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +63,9 @@ import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun CampusScreen(state: AppUiState, vm: MainViewModel) {
@@ -354,6 +359,7 @@ private fun EmptyClassroomsToolScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewModel) {
     val p = LocalCloudPalette.current
@@ -362,10 +368,10 @@ private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewMode
     var filtersCollapsed by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    // 每次进入空教室页或切换校区时强制刷新一次今日实时空教室
-    LaunchedEffect(state.jwglCreds.username, state.campusId) {
-        if (state.jwglCreds.username.isNotBlank()) {
-            vm.fetchEmptyClassrooms(targetCampus = state.campusId)
+    // 进入空教室页或切换校区时优先读取当日缓存（1小时内免重复请求，超期后台静默更新）
+    LaunchedEffect(state.ready, state.jwglCreds.username, state.campusId) {
+        if (state.ready && state.jwglCreds.username.isNotBlank()) {
+            vm.fetchEmptyClassrooms(targetCampus = state.campusId, forceRefresh = false)
         }
     }
 
@@ -577,38 +583,73 @@ private fun ColumnScope.EmptyClassroomsPanel(state: AppUiState, vm: MainViewMode
         }
     }
 
-    if (state.roomsError.isNotBlank()) {
+    if (state.roomsError.isNotBlank() && state.emptyRooms.isEmpty()) {
         EmptyNoteCard(
             title = "暂无法获取空教室",
             subtitle = state.roomsError,
             actionLabel = if (state.jwglCreds.username.isBlank()) "去设置登录" else "重试",
             onAction = {
-                if (state.jwglCreds.username.isBlank()) vm.setShowSettings(true) else vm.fetchEmptyClassrooms(forceRelogin = true)
+                if (state.jwglCreds.username.isBlank()) vm.setShowSettings(true)
+                else vm.fetchEmptyClassrooms(forceRelogin = true, forceRefresh = true)
             }
         )
     } else if (state.loadingRooms && state.emptyRooms.isEmpty()) {
         Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = p.accent)
         }
-    } else if (filteredRooms.isEmpty()) {
-        EmptyNoteCard(title = "无符合条件的空教室", subtitle = "可尝试减少节次筛选或切换楼栋/校区")
     } else {
+        val syncTimeStr = remember(state.roomsSyncedAt) {
+            if (state.roomsSyncedAt <= 0L) ""
+            else try {
+                Instant.ofEpochMilli(state.roomsSyncedAt)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("HH:mm"))
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+        val statusSuffix = when {
+            state.roomsFromCache && syncTimeStr.isNotBlank() -> "当日缓存 $syncTimeStr，下拉可刷新"
+            syncTimeStr.isNotBlank() -> "今日实时 $syncTimeStr，下拉可刷新"
+            else -> "今日实时，下拉可刷新"
+        }
         Text(
-            text = "共 ${filteredRooms.size} 间符合条件（今日实时）",
+            text = "共 ${filteredRooms.size} 间符合条件（$statusSuffix）",
             fontSize = 12.sp,
             color = p.ink3,
             style = TabularStyle
         )
-        LazyColumn(
-            state = listState,
+        PullToRefreshBox(
+            isRefreshing = state.loadingRooms,
+            onRefresh = {
+                Haptics.light(context, view)
+                vm.fetchEmptyClassrooms(targetCampus = state.campusId, forceRefresh = true)
+            },
             modifier = Modifier
                 .weight(1f)
-                .nestedScroll(listNestedScroll),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+                .fillMaxWidth()
         ) {
-            items(filteredRooms, key = { it.name }) { room ->
-                EmptyRoomRow(room)
+            if (filteredRooms.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    EmptyNoteCard(title = "无符合条件的空教室", subtitle = "可尝试减少节次筛选、切换楼栋/校区或下拉刷新")
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(listNestedScroll),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(filteredRooms, key = { it.name }) { room ->
+                        EmptyRoomRow(room)
+                    }
+                }
             }
         }
     }
