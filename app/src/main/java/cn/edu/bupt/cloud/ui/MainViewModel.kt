@@ -100,6 +100,8 @@ data class AppUiState(
     // Exam Scores & Schedule
     val scoreReport: ScoreReport? = null,
     val examItems: List<ExamItem> = emptyList(),
+    val examsSyncedAt: Long = 0L,
+    val examsFromCache: Boolean = false,
     val examScheduleNote: String = "",
     val loadingExams: Boolean = false,
     val examError: String = "",
@@ -177,6 +179,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val savedElecFloor = db.getMeta("elec_floor")
             val savedElecRoom = db.getMeta("elec_room")
             val savedElecInfo = decodeElectricityInfo(db.getMeta("elec_last_info"))
+            val savedScoreReport = db.loadScoreReportCache()
+            val savedExamItems = db.loadExamItemsCache()
+            val savedExamsSyncedAt = db.loadExamsSyncedAt().takeIf { it > 0L }
+                ?: savedScoreReport?.syncedAt
+                ?: 0L
+            val hasExamCache = savedExamsSyncedAt > 0L || savedScoreReport != null || savedExamItems.isNotEmpty()
 
             _state.update {
                 it.copy(
@@ -192,6 +200,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     elecFloor = savedElecFloor,
                     elecRoom = savedElecRoom,
                     elecInfo = savedElecInfo,
+                    scoreReport = savedScoreReport,
+                    examItems = savedExamItems,
+                    examsSyncedAt = savedExamsSyncedAt,
+                    examsFromCache = hasExamCache,
                     freeGapsToday = gaps,
                     ucloudTodos = ucUndone,
                     ucloudSubmittedTodos = ucSubmitted,
@@ -911,7 +923,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _state.update { it.copy(loadingExams = true, examError = "", examScheduleNote = "") }
             try {
-                val (updatedCreds, report, exams, scheduleNote) = withContext(Dispatchers.IO) {
+                val (updatedCreds, report, exams, scheduleNote, syncedAt) = withContext(Dispatchers.IO) {
                     var activeCreds = creds
                     var scoreReport: ScoreReport? = null
                     var examList: List<ExamItem> = emptyList()
@@ -962,7 +974,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         throw scoreErr
                     }
                     vault.saveJwgl(activeCreds)
-                    Quad(activeCreds, scoreReport, examList, note)
+                    val syncedAt = System.currentTimeMillis()
+                    val finalReport = scoreReport?.copy(syncedAt = syncedAt) ?: st.scoreReport
+                    val preserveCachedExams = examList.isEmpty() && note.isNotBlank() && st.examItems.isNotEmpty()
+                    val finalExams = if (preserveCachedExams) st.examItems else examList
+                    val finalNote = if (preserveCachedExams) "$note（已保留上次缓存的考试安排）" else note
+
+                    if (finalReport != null) db.saveScoreReportCache(finalReport)
+                    if (!preserveCachedExams) db.saveExamItemsCache(finalExams)
+                    db.saveExamsSyncedAt(syncedAt)
+                    ExamSyncResult(activeCreds, finalReport, finalExams, finalNote, syncedAt)
                 }
                 _state.update {
                     it.copy(
@@ -970,6 +991,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         jwglCreds = updatedCreds,
                         scoreReport = report ?: it.scoreReport,
                         examItems = exams,
+                        examsSyncedAt = syncedAt,
+                        examsFromCache = false,
                         examScheduleNote = scheduleNote,
                         examError = ""
                     )
@@ -985,7 +1008,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class ExamSyncResult(
+        val creds: JwglCredentials,
+        val report: ScoreReport?,
+        val exams: List<ExamItem>,
+        val note: String,
+        val syncedAt: Long
+    )
 
     private fun encodeElectricityInfo(info: ElectricityInfo): String = JSONObject().apply {
         put("surplus", info.surplus)

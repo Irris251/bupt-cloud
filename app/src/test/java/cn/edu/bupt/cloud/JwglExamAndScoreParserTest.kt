@@ -1,5 +1,9 @@
 package cn.edu.bupt.cloud
 
+import cn.edu.bupt.cloud.core.LocalDatabase
+import cn.edu.bupt.cloud.domain.CourseScore
+import cn.edu.bupt.cloud.domain.ExamItem
+import cn.edu.bupt.cloud.domain.ScoreReport
 import cn.edu.bupt.cloud.network.JwglMobileClient
 import cn.edu.bupt.cloud.network.JwglWebClient
 import org.json.JSONObject
@@ -121,5 +125,49 @@ class JwglExamAndScoreParserTest {
 
         assertEquals("2026-2027-1", JwglWebClient.inferCurrentSemester(LocalDate.of(2026, 12, 9)))
         assertEquals("2026-2027-2", JwglWebClient.inferCurrentSemester(LocalDate.of(2027, 4, 1)))
+    }
+
+    @Test
+    fun roundTripsScoreReportAndExamItemsLocalCache() {
+        val report = ScoreReport(
+            studentId = "20250001",
+            averageScore = 90.25,
+            courses = listOf(
+                CourseScore(
+                    scoreId = "sc1",
+                    courseName = "数据结构",
+                    courseCode = "CS201",
+                    credit = 3.5,
+                    attributes = "必修",
+                    scoreText = "94",
+                    semester = "2025-2026-2"
+                )
+            ),
+            syncedAt = 1797145600000L
+        )
+        val decodedReport = LocalDatabase.decodeScoreReport(LocalDatabase.encodeScoreReport(report))
+        assertNotNull(decodedReport)
+        assertEquals("20250001", decodedReport!!.studentId)
+        assertEquals(90.25, decodedReport.averageScore!!, 1e-4)
+        assertEquals(1, decodedReport.courses.size)
+        assertEquals("数据结构", decodedReport.courses[0].courseName)
+        assertEquals(3.5, decodedReport.courses[0].credit!!, 1e-4)
+        assertEquals(1797145600000L, decodedReport.syncedAt)
+
+        val exams = listOf(
+            ExamItem(
+                id = "ex1",
+                courseName = "离散数学",
+                examTime = "2026-12-22 14:00-16:00",
+                location = "教综N203",
+                seatNo = "27",
+                classCohort = "2025211301",
+                examType = "期末考试"
+            )
+        )
+        val decodedExams = LocalDatabase.decodeExamItems(LocalDatabase.encodeExamItems(exams))
+        assertEquals(1, decodedExams.size)
+        assertEquals("离散数学", decodedExams[0].courseName)
+        assertEquals("27", decodedExams[0].seatNo)
     }
 }

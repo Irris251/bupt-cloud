@@ -40,7 +40,10 @@ import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 @Composable
@@ -56,10 +59,12 @@ fun ExamScreen(
     var selectedSemester by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
 
-    LaunchedEffect(state.jwglCreds.username) {
-        if (state.jwglCreds.username.isNotBlank() &&
-            state.scoreReport == null &&
-            state.examItems.isEmpty() &&
+    // 仅在本地尚无缓存时首次自动拉取；已有缓存时未点击「同步」自动读取上次缓存
+    LaunchedEffect(state.ready, state.jwglCreds.username) {
+        val hasCache = state.examsSyncedAt > 0L || state.scoreReport != null || state.examItems.isNotEmpty()
+        if (state.ready &&
+            state.jwglCreds.username.isNotBlank() &&
+            !hasCache &&
             !state.loadingExams &&
             state.examError.isEmpty()
         ) {
@@ -118,7 +123,45 @@ fun ExamScreen(
             onSelect = { subTab = it }
         )
 
-        if (state.examError.isNotBlank()) {
+        // 本地缓存状态说明条（未刷新时自动读取上次缓存）
+        val hasCachedData = state.examsSyncedAt > 0L || state.scoreReport != null || state.examItems.isNotEmpty()
+        val syncTimeLabel = remember(state.examsSyncedAt) { formatSyncTime(state.examsSyncedAt) }
+        val cacheNotice = when {
+            state.loadingExams && hasCachedData -> "正在同步最新数据，当前先展示上次本地缓存"
+            state.examsFromCache && syncTimeLabel.isNotBlank() ->
+                "未刷新时自动读取上次缓存（同步于 $syncTimeLabel），点击右上角「同步」更新"
+            state.examsFromCache ->
+                "未刷新时自动读取上次本地缓存，点击右上角「同步」拉取最新数据"
+            syncTimeLabel.isNotBlank() ->
+                "已同步最新数据（$syncTimeLabel），已自动缓存，下次进入未刷新将优先读取"
+            else ->
+                "未刷新时自动读取本地缓存，点击右上角「同步」拉取最新成绩与考试安排"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.surface)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Clock,
+                contentDescription = null,
+                tint = if (state.examsFromCache) p.accent else p.ok,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = cacheNotice,
+                fontSize = 11.5.sp,
+                color = p.ink2,
+                lineHeight = 16.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (state.examError.isNotBlank() && !hasCachedData) {
             EmptyNoteCard(
                 title = "暂无法获取教务数据",
                 subtitle = state.examError,
@@ -130,7 +173,37 @@ fun ExamScreen(
             return
         }
 
-        if (state.loadingExams && state.scoreReport == null && state.examItems.isEmpty()) {
+        if (state.examError.isNotBlank() && hasCachedData) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.warnSoft)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "同步失败（${state.examError}），已保留本地缓存",
+                    fontSize = 11.5.sp,
+                    color = p.warn,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "重试",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.accent,
+                    modifier = Modifier.clickable {
+                        Haptics.light(context, view)
+                        vm.fetchScoresAndExams(forceRelogin = true)
+                    }
+                )
+            }
+        }
+
+        if (state.loadingExams && !hasCachedData) {
             Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = p.accent)
             }
@@ -403,6 +476,17 @@ private fun ExamItemCard(exam: ExamItem) {
                 Text(extra, fontSize = 11.sp, color = p.ink3)
             }
         }
+    }
+}
+
+private fun formatSyncTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    return try {
+        Instant.ofEpochMilli(timestampMs)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+    } catch (_: Throwable) {
+        ""
     }
 }
 

@@ -4,10 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import cn.edu.bupt.cloud.domain.CourseScore
 import cn.edu.bupt.cloud.domain.CourseSlot
+import cn.edu.bupt.cloud.domain.ExamItem
 import cn.edu.bupt.cloud.domain.LocalEvent
 import cn.edu.bupt.cloud.domain.LocalTodo
 import cn.edu.bupt.cloud.domain.RepeatRule
+import cn.edu.bupt.cloud.domain.ScoreReport
 import cn.edu.bupt.cloud.domain.SignInLog
 import cn.edu.bupt.cloud.domain.SubTask
 import cn.edu.bupt.cloud.domain.TimetableSnapshot
@@ -447,6 +450,24 @@ class LocalDatabase(context: Context) :
         writableDatabase.insertWithOnConflict("signin_logs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun loadScoreReportCache(): ScoreReport? = decodeScoreReport(getMeta("exam_score_report_cache"))
+
+    fun saveScoreReportCache(report: ScoreReport) {
+        setMeta("exam_score_report_cache", encodeScoreReport(report))
+    }
+
+    fun loadExamItemsCache(): List<ExamItem> = decodeExamItems(getMeta("exam_items_cache"))
+
+    fun saveExamItemsCache(items: List<ExamItem>) {
+        setMeta("exam_items_cache", encodeExamItems(items))
+    }
+
+    fun loadExamsSyncedAt(): Long = getMeta("exams_synced_at", "0").toLongOrNull() ?: 0L
+
+    fun saveExamsSyncedAt(timestampMs: Long) {
+        setMeta("exams_synced_at", timestampMs.toString())
+    }
+
     fun clearAllTables() {
         val db = writableDatabase
         db.beginTransaction()
@@ -510,6 +531,100 @@ class LocalDatabase(context: Context) :
                 out
             } catch (_: Throwable) {
                 emptySet()
+            }
+        }
+
+        internal fun encodeScoreReport(report: ScoreReport): String {
+            val coursesArr = JSONArray()
+            report.courses.forEach { c ->
+                coursesArr.put(JSONObject().apply {
+                    put("scoreId", c.scoreId)
+                    put("courseName", c.courseName)
+                    put("courseCode", c.courseCode)
+                    if (c.credit != null) put("credit", c.credit)
+                    put("attributes", c.attributes)
+                    put("courseNature", c.courseNature)
+                    put("examNature", c.examNature)
+                    put("scoreText", c.scoreText)
+                    put("scoreFlag", c.scoreFlag)
+                    put("semester", c.semester)
+                })
+            }
+            return JSONObject().apply {
+                put("studentId", report.studentId)
+                if (report.averageScore != null) put("averageScore", report.averageScore)
+                put("syncedAt", report.syncedAt)
+                put("courses", coursesArr)
+            }.toString()
+        }
+
+        internal fun decodeScoreReport(raw: String): ScoreReport? {
+            if (raw.isBlank()) return null
+            return try {
+                val o = JSONObject(raw)
+                val arr = o.optJSONArray("courses") ?: JSONArray()
+                val courses = (0 until arr.length()).mapNotNull { idx ->
+                    val c = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    CourseScore(
+                        scoreId = c.optString("scoreId"),
+                        courseName = c.optString("courseName"),
+                        courseCode = c.optString("courseCode"),
+                        credit = if (c.has("credit") && !c.isNull("credit")) c.optDouble("credit") else null,
+                        attributes = c.optString("attributes"),
+                        courseNature = c.optString("courseNature"),
+                        examNature = c.optString("examNature"),
+                        scoreText = c.optString("scoreText"),
+                        scoreFlag = c.optString("scoreFlag"),
+                        semester = c.optString("semester")
+                    )
+                }
+                ScoreReport(
+                    studentId = o.optString("studentId"),
+                    averageScore = if (o.has("averageScore") && !o.isNull("averageScore")) {
+                        o.optDouble("averageScore")
+                    } else null,
+                    courses = courses,
+                    syncedAt = o.optLong("syncedAt", 0L)
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        internal fun encodeExamItems(items: List<ExamItem>): String {
+            val arr = JSONArray()
+            items.forEach { e ->
+                arr.put(JSONObject().apply {
+                    put("id", e.id)
+                    put("courseName", e.courseName)
+                    put("examTime", e.examTime)
+                    put("location", e.location)
+                    put("seatNo", e.seatNo)
+                    put("classCohort", e.classCohort)
+                    put("examType", e.examType)
+                })
+            }
+            return arr.toString()
+        }
+
+        internal fun decodeExamItems(raw: String): List<ExamItem> {
+            if (raw.isBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    ExamItem(
+                        id = o.optString("id"),
+                        courseName = o.optString("courseName"),
+                        examTime = o.optString("examTime"),
+                        location = o.optString("location"),
+                        seatNo = o.optString("seatNo"),
+                        classCohort = o.optString("classCohort"),
+                        examType = o.optString("examType")
+                    )
+                }
+            } catch (_: Throwable) {
+                emptyList()
             }
         }
     }
