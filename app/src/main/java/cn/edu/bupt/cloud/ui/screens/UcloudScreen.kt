@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.domain.PendingUploadFile
 import cn.edu.bupt.cloud.domain.UcloudTodo
-import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
@@ -55,8 +54,6 @@ import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
-import cn.edu.bupt.cloud.ui.theme.deadlineGradientColors
-import java.time.LocalDate
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 
 @OptIn(ExperimentalMaterial3Api::class)

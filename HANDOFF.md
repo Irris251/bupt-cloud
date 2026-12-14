@@ -8,10 +8,10 @@
 
 - **项目路径**：`/home/irris/workspace/bupt-cloud`
 - **GitHub 仓库**：`git@github.com:Irris251/bupt-cloud.git`
-- **主分支**：`main`（同步基线 `a4a6669`）；另有历史归档分支 `archive/wanxiao-keychain`（`229af5f`，保留早期完美校园门禁实验代码）
-- **当前版本**：`versionName = "1.3.1"`、`versionCode = 10301`（见 `app/build.gradle.kts`）
-- **Release 产物**：`app/build/outputs/apk/release/release-v1.3.1-universal.apk`（约 **2.6 MB**，v2/v3 签名）
-- **离线单元测试**：9 个测试类，共 **31 passed, 1 skipped (`LiveBuptSmokeTest`), 0 failed**
+- **主分支**：`main`（同步基线 `966ebae`，已合入 PR #1 与 PR #2）；另有历史归档分支 `archive/wanxiao-keychain`（`229af5f`，保留早期完美校园门禁实验代码）
+- **当前版本**：`versionName = "1.3.2"`、`versionCode = 10302`（见 `app/build.gradle.kts`）
+- **Release 产物**：`app/build/outputs/apk/release/release-v1.3.2-universal.apk`（约 **2.6 MB**，v2/v3 签名）
+- **离线单元测试**：9 个测试类，共 **32 passed, 1 skipped (`LiveBuptSmokeTest`), 0 failed**
 - **硬性约束**（同步记录在 `GEMINI.md`）：
   - **100% 纯本地运行**：无第三方云服务、无埋点统计、无 Google Play Services。
   - **仅 HTTPS 通信**：`cleartextTrafficPermitted="false"`，不硬编码或提交任何用户账号密码与签名私钥。
@@ -40,7 +40,7 @@
 | | `CampusCalendar.kt` | 北邮校历（法定节假日、寒假与春季开学日标注） |
 | 网络协议 (`network/`) | `JwglMobileClient.kt` | 移动教务 (`jwglweixin.bupt.edu.cn/bjyddx`)：课表、空教室、成绩单、移动考试安排 |
 | | `JwglWebClient.kt` | 本科教务网 (`jwgl.bupt.edu.cn/jsxsd/xsks/xsksap_list`) 考试安排回退（LayUI JSON + HTML 表格，校外需校园网/VPN） |
-| | `UcloudClient.kt` | CAS (`auth.bupt.edu.cn`) + 云邮 (`apiucloud.bupt.edu.cn`)：登录（含图形验证码）、未完成/已提交作业、`0 分` 与 `未批改` 区分、分色截止倒计时、详情/预览/上传/提交、课堂 `checkwork` 二维码签到 |
+| | `UcloudClient.kt` | CAS (`auth.bupt.edu.cn`) + 云邮 (`apiucloud.bupt.edu.cn`)：登录（含图形验证码）、未完成/已提交作业、`0 分` 与 `未批改` 区分、精确截止倒计时（支持纯日期自然日与小时分钟格式）、详情/预览/上传/提交、课堂 `checkwork` 二维码签到 |
 | | `ElectricityClient.kt` | 双平台电费客户端：沙河直连 `shgyfk.bupt.edu.cn/APIXCX`（免登录），西土城走 `app.bupt.edu.cn/buptdf`（CAS 登录） |
 | 状态与壳 (`ui/`) | `MainViewModel.kt` | 单一状态流 `AppUiState`、全部业务协程、缓存协调与本地持久化 |
 | | `BuptCloudApp.kt` | 底部 5 标签导航（**今日 → 课表 → 云邮 → 日程 → 工具**）与全局浮层动画 |
@@ -49,12 +49,12 @@
 | | `AttachmentInlinePreview.kt` | 作业附件就地展开预览（Bitmap 图片、PdfRenderer 分页、文本代码、WebView）+ **30 MB 磁盘 LRU 缓存** |
 | | `EmbeddedWebView.kt` | 通用内嵌 WebView（支持 CAS 自动填表登录、支付 Scheme 唤起、文件选择） |
 | | `Haptics.kt`、`AppIcons.kt` | 全局可控的 4 档短促清脆震动（不使用 `USAGE_TOUCH`）与纯矢量图标 |
-| 页面 (`ui/screens/`) | `TodayScreen.kt` | 今日看板、全宽放大版「扫码签到」按钮、课程结束后隐藏今日课表、云邮分色倒计时 |
+| 页面 (`ui/screens/`) | `TodayScreen.kt` | 今日看板、全宽放大版「扫码签到」按钮、课程结束后隐藏今日课表、公用 `UnsubmittedHomeworkCard` 连续渐变倒计时卡片与当日个人待办倒计时 |
 | | `TimetableScreen.kt` | 左右滑动切周 `HorizontalPager`、实时下滑红色时间指针、点课联动空教室 |
-| | `UcloudScreen.kt` | 胶囊搜索框、课程筛选栏、下拉刷新、`0 分`/`未批改` 区分、分色倒计时、全屏作业详情与内嵌预览 |
-| | `PlannerScreen.kt` | 待办清单、紧凑左右滑动月历、左滑全屏新建/编辑待办与日程页 |
+| | `UcloudScreen.kt` | 胶囊搜索框、课程筛选栏、下拉刷新、`0 分`/`未批改` 区分、复用 `UnsubmittedHomeworkCard` 渐变倒计时、全屏作业详情与内嵌预览 |
+| | `PlannerScreen.kt` | 待办清单、紧凑左右滑动月历（按 `selectedDate` 传入 `LocalTodoRow` 避免跨日误显当日倒计时）、左滑全屏新建/编辑待办与日程页 |
 | | `CampusScreen.kt` | 2x2 工具箱总览 + 空教室查询（滑动列表自动折叠上方筛选区、下拉刷新） |
-| | `ElectricityScreen.kt` | 双校区宿舍电费查询、上次配置记忆、按校区分流官方充值网页 |
+| | `ElectricityScreen.kt` | 固定置顶「我的宿舍」绑定卡片、双列分区绑定弹窗（覆盖双校区 28 栋楼，支持软键盘滚动适配）、全楼层自动探测、进入页自动查询（120 秒节流）与失败重试、按校区分流官方充值网页 |
 | | `ExamScreen.kt` | 考试安排与历年成绩单（本地缓存优先 + 缓存时间状态说明条） |
 | | `UcloudWebScreen.kt`、`QrScannerScreen.kt`、`SettingsSheet.kt` | 云邮网页版、CameraX+ZXing 极简扫码页、账号/震动/通知自测/备份设置页 |
 
@@ -90,7 +90,7 @@
 | **云邮附件预览** | `cacheDir/preview_cache` 30 MB 磁盘 LRU（按 `SHA-256(resourceId)` 索引） | 二次展开图片/PDF/文本免网络秒开；点「外部打开」按需获取新鲜预览链接；清除本地数据时一并删除 |
 | **空教室查询** | `kv_meta` 按「日期 + 校区」分两份当日缓存（跨零点失效，TTL 1 小时） | 进入或切换校区时 1 小时内秒开当日缓存，超 1 小时先显缓存再后台更新；列表支持下拉强刷 |
 | **成绩与考试安排** | `kv_meta` 持久化缓存 + 页面顶部缓存时间说明条 | 仅本地无缓存时首次自动拉取；有缓存时不自动请求，点击右上角「同步」刷新；校外拉取考试失败时保留旧考试缓存 |
-| **宿舍电费** | `kv_meta` 记住上次校区/楼栋/房间及余额（`elec_last_info`） | 仅无记录时自动查一次，之后手动点「查询电费」刷新 |
+| **宿舍电费** | `kv_meta` 记住已绑定校区/楼栋/房间及余额（`elec_last_info`），不再使用旧版手动楼层字段 | 进入页面或统一认证登录态更新时自动查询（距上次成功不足 120 秒自动节流）；更换宿舍、结果卡片右上角刷新或错误态「重新查询」支持立即强刷（单协程取消防竞态） |
 | **移动教务课表** | SQLite 持久化（`courses` 表） | 手动点课表页「同步」或设置页重新登录时刷新 |
 
 ---
@@ -102,7 +102,7 @@ export JAVA_HOME="$HOME/.local/android-toolchain/jdk-17"
 export ANDROID_HOME="$HOME/.local/android-toolchain/android-sdk"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
 
-# 运行全部 31 项离线单元测试
+# 运行全部 32 项离线单元测试
 ./gradlew testDebugUnitTest --no-daemon
 
 # 构建签名 Release APK（自动输出 release-v<versionName>-universal.apk）
@@ -110,6 +110,6 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
 ./gradlew assembleRelease --no-daemon
 
 # 校验 APK 签名与版本元信息
-apksigner verify --min-sdk-version 26 --verbose app/build/outputs/apk/release/release-v1.3.1-universal.apk
-aapt2 dump badging app/build/outputs/apk/release/release-v1.3.1-universal.apk | head -n 1
+apksigner verify --min-sdk-version 26 --verbose app/build/outputs/apk/release/release-v1.3.2-universal.apk
+aapt2 dump badging app/build/outputs/apk/release/release-v1.3.2-universal.apk | head -n 1
 ```

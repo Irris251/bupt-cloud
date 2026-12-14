@@ -42,7 +42,6 @@ import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
 import cn.edu.bupt.cloud.ui.components.AppIcons
 import cn.edu.bupt.cloud.ui.components.EmbeddedAuthWebView
-import cn.edu.bupt.cloud.ui.components.EmptyNoteCard
 import cn.edu.bupt.cloud.ui.components.HairlineCard
 import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSearchBar

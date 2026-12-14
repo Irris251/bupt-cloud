@@ -474,7 +474,7 @@ object UcloudClient {
             return DeadlineCountdown("已截止", DeadlineUrgency.CRITICAL, minutesLeft.coerceAtMost(-1L))
         }
         if (!hasTime) {
-            val dayDiff = java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), endDt.toLocalDate())
+            val dayDiff = ChronoUnit.DAYS.between(now.toLocalDate(), endDt.toLocalDate())
             if (dayDiff <= 0L) {
                 return DeadlineCountdown("今天截止", DeadlineUrgency.CRITICAL, minutesLeft)
             }
