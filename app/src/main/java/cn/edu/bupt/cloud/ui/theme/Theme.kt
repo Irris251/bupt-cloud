@@ -16,6 +16,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 @Immutable
 data class CloudPalette(
@@ -82,6 +83,54 @@ private val DarkPalette = CloudPalette(
 )
 
 val LocalCloudPalette = staticCompositionLocalOf { LightPalette }
+
+private const val GRADIENT_FULL_GREEN_MINUTES = 6.0 * 24.0 * 60.0 // 6 天及以上全绿
+
+private val DEADLINE_GRADIENT_LIGHT = listOf(
+    0.00 to intArrayOf(0xDC, 0x26, 0x26), // <= 0h: 红色
+    0.25 to intArrayOf(0xC2, 0x41, 0x0C), // ~1.5d: 深橙
+    0.50 to intArrayOf(0xA1, 0x62, 0x07), // ~3.0d: 深琥珀黄
+    0.75 to intArrayOf(0x4D, 0x7C, 0x0F), // ~4.5d: 深黄绿
+    1.00 to intArrayOf(0x04, 0x78, 0x57)  // >= 6.0d: 深翠绿
+)
+
+private val DEADLINE_GRADIENT_DARK = listOf(
+    0.00 to intArrayOf(0xF8, 0x71, 0x71), // <= 0h: 柔红
+    0.25 to intArrayOf(0xFB, 0x92, 0x3C), // ~1.5d: 柔橙
+    0.50 to intArrayOf(0xFA, 0xCC, 0x15), // ~3.0d: 暖黄
+    0.75 to intArrayOf(0xA3, 0xE6, 0x35), // ~4.5d: 嫩绿
+    1.00 to intArrayOf(0x34, 0xD3, 0x99)  // >= 6.0d: 翠绿
+)
+
+/**
+ * 计算剩余时间对应的平滑渐变 RGB 颜色（6 天以上为绿，6 天以内平滑渐变至红）。
+ */
+fun deadlineGradientRgb(minutesLeft: Long, isDark: Boolean): Int {
+    val t = (minutesLeft.toDouble() / GRADIENT_FULL_GREEN_MINUTES).coerceIn(0.0, 1.0)
+    val stops = if (isDark) DEADLINE_GRADIENT_DARK else DEADLINE_GRADIENT_LIGHT
+    for (i in 0 until stops.size - 1) {
+        val (t0, c0) = stops[i]
+        val (t1, c1) = stops[i + 1]
+        if (t <= t1) {
+            val local = if (t1 <= t0) 0.0 else (t - t0) / (t1 - t0)
+            val r = (c0[0] + (c1[0] - c0[0]) * local).roundToInt().coerceIn(0, 255)
+            val g = (c0[1] + (c1[1] - c0[1]) * local).roundToInt().coerceIn(0, 255)
+            val b = (c0[2] + (c1[2] - c0[2]) * local).roundToInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+    val c = stops.last().second
+    return (0xFF shl 24) or (c[0] shl 16) or (c[1] shl 8) or c[2]
+}
+
+/**
+ * 返回剩余时间胶囊的 Pair<前景文字色, 柔和背景色>（6 天以上全绿，6 天以内平滑渐变至红）。
+ */
+fun CloudPalette.deadlineGradientColors(minutesLeft: Long): Pair<Color, Color> {
+    val fg = Color(deadlineGradientRgb(minutesLeft, isDark))
+    val bg = fg.copy(alpha = if (isDark) 0.16f else 0.12f)
+    return fg to bg
+}
 
 val TabularStyle = TextStyle(fontFeatureSettings = "tnum")
 

@@ -43,6 +43,7 @@ import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 fun HairlineCard(
     modifier: Modifier = Modifier,
     containerColor: Color? = null,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -76,7 +77,7 @@ fun HairlineCard(
         shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
-        Column(modifier = Modifier.padding(16.dp), content = content)
+        Column(modifier = Modifier.padding(contentPadding), content = content)
     }
 }
 

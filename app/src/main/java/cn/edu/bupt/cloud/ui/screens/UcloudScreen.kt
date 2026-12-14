@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.bupt.cloud.domain.PendingUploadFile
 import cn.edu.bupt.cloud.domain.UcloudTodo
-import cn.edu.bupt.cloud.network.DeadlineUrgency
 import cn.edu.bupt.cloud.network.UcloudClient
 import cn.edu.bupt.cloud.ui.AppUiState
 import cn.edu.bupt.cloud.ui.MainViewModel
@@ -56,6 +55,8 @@ import cn.edu.bupt.cloud.ui.components.Haptics
 import cn.edu.bupt.cloud.ui.components.MiuixSearchBar
 import cn.edu.bupt.cloud.ui.components.SegmentedTabs
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
+import cn.edu.bupt.cloud.ui.theme.deadlineGradientColors
+import java.time.LocalDate
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -265,67 +266,78 @@ fun UcloudScreen(state: AppUiState, vm: MainViewModel) {
 @Composable
 private fun UcloudTodoCard(todo: UcloudTodo, onClick: () -> Unit) {
     val p = LocalCloudPalette.current
-    HairlineCard(onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+    val courseLabel = todo.siteName.ifBlank {
+        when (todo.type) {
+            2 -> "问卷调查"
+            4 -> "在线测验"
+            else -> "课程作业"
+        }
+    }
+    if (!todo.isSubmitted) {
+        UnsubmittedHomeworkCard(
+            courseName = courseLabel,
+            title = todo.title,
+            endTime = todo.endTime,
+            onClick = onClick
+        )
+    } else {
+        HairlineCard(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
+            onClick = onClick
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Text(
-                    text = todo.siteName.ifBlank {
-                        when (todo.type) {
-                            2 -> "问卷调查"
-                            4 -> "在线测验"
-                            else -> "课程作业"
-                        }
-                    },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(todo.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink)
-                if (todo.endTime.isNotBlank()) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
-                        text = "截止：${todo.endTime}",
+                        text = courseLabel,
                         fontSize = 11.sp,
-                        color = p.ink3,
-                        style = TabularStyle
+                        fontWeight = FontWeight.Medium,
+                        color = p.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(todo.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                    if (todo.endTime.isNotBlank()) {
+                        Text(
+                            text = "截止：${todo.endTime}",
+                            fontSize = 11.sp,
+                            color = p.ink3,
+                            style = TabularStyle
+                        )
+                    }
+                    if (todo.submitTime.isNotBlank()) {
+                        Text(
+                            text = "提交：${todo.submitTime}",
+                            fontSize = 11.sp,
+                            color = p.ink2,
+                            style = TabularStyle
+                        )
+                    }
                 }
-                if (todo.isSubmitted && todo.submitTime.isNotBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = "提交：${todo.submitTime}",
-                        fontSize = 11.sp,
-                        color = p.ink2,
-                        style = TabularStyle
+                        text = "已提交",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ok,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(p.okSoft)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val badge = if (todo.isSubmitted) "已提交" else "未提交"
-                val badgeBg = if (todo.isSubmitted) p.okSoft else p.warnSoft
-                val badgeFg = if (todo.isSubmitted) p.ok else p.warn
-                Text(
-                    text = badge,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = badgeFg,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(badgeBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                if (todo.isSubmitted) {
                     val isGraded = todo.status == 1 && todo.score.isNotBlank()
                     if (isGraded) {
                         val numScore = todo.score.toDoubleOrNull()
@@ -347,29 +359,6 @@ private fun UcloudTodoCard(todo: UcloudTodo, onClick: () -> Unit) {
                             text = "未批改",
                             fontSize = 11.sp,
                             color = p.ink3
-                        )
-                    }
-                } else {
-                    val countdown = remember(todo.endTime) {
-                        UcloudClient.evaluateDeadlineCountdown(todo.endTime)
-                    }
-                    if (countdown != null) {
-                        val (fg, bg) = when (countdown.urgency) {
-                            DeadlineUrgency.CRITICAL -> p.danger to p.dangerSoft
-                            DeadlineUrgency.SOON -> p.warn to p.warnSoft
-                            DeadlineUrgency.NORMAL -> p.accent to p.accentSoft
-                            DeadlineUrgency.RELAXED -> p.ok to p.okSoft
-                        }
-                        Text(
-                            text = countdown.label,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg,
-                            style = TabularStyle,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(bg)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
