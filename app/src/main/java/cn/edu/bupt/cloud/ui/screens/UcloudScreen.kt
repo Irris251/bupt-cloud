@@ -274,65 +274,12 @@ private fun UcloudTodoCard(todo: UcloudTodo, onClick: () -> Unit) {
         }
     }
     if (!todo.isSubmitted) {
-        HairlineCard(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        UnsubmittedHomeworkCard(
+            courseName = courseLabel,
+            title = todo.title,
+            endTime = todo.endTime,
             onClick = onClick
-        ) {
-            val hasEndTime = todo.endTime.isNotBlank()
-            val endPad = if (hasEndTime) 96.dp else 0.dp
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 64.dp)
-            ) {
-                Text(
-                    text = courseLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(end = endPad)
-                )
-                Text(
-                    text = todo.title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = p.ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(top = 12.dp, bottom = 4.dp, end = endPad)
-                )
-                if (hasEndTime) {
-                    val countdown = remember(todo.endTime) {
-                        UcloudClient.evaluateDeadlineCountdown(todo.endTime)
-                    }
-                    val currentYearPrefix = remember { "${LocalDate.now().year}-" }
-                    if (countdown != null) {
-                        val (fg, _) = p.deadlineGradientColors(countdown.minutesLeft)
-                        Text(
-                            text = countdown.label,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg,
-                            style = TabularStyle,
-                            modifier = Modifier.align(Alignment.CenterEnd)
-                        )
-                    }
-                    Text(
-                        text = todo.endTime.take(16).removePrefix(currentYearPrefix),
-                        fontSize = 10.5.sp,
-                        color = p.ink3,
-                        style = TabularStyle,
-                        modifier = Modifier.align(Alignment.BottomEnd)
-                    )
-                }
-            }
-        }
+        )
     } else {
         HairlineCard(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),

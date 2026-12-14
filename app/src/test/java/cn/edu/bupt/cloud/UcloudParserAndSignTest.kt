@@ -203,9 +203,18 @@ class UcloudParserAndSignTest {
         assertEquals("已截止", past!!.label)
         assertEquals(DeadlineUrgency.CRITICAL, past.urgency)
 
+        // 超时 1–59 秒时应判定为已截止，而不是截断为 0 后显示 1分钟
+        val justPast = UcloudClient.evaluateDeadlineCountdown("2026-12-13 15:59:30", now)
+        assertEquals("已截止", justPast!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, justPast.urgency)
+
         val underHour = UcloudClient.evaluateDeadlineCountdown("2026-12-13 16:45", now)
         assertEquals("45分钟", underHour!!.label)
         assertEquals(DeadlineUrgency.CRITICAL, underHour.urgency)
+
+        val hoursAndMins = UcloudClient.evaluateDeadlineCountdown("2026-12-13 18:35", now)
+        assertEquals("2小时35分", hoursAndMins!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, hoursAndMins.urgency)
 
         val hoursLeft = UcloudClient.evaluateDeadlineCountdown("2026-12-13 23:59:59", now)
         assertEquals("7小时", hoursLeft!!.label)
@@ -232,12 +241,27 @@ class UcloudParserAndSignTest {
         assertEquals("今天截止", todayDateOnly!!.label)
         assertEquals(DeadlineUrgency.CRITICAL, todayDateOnly.urgency)
 
+        // 当天 23:00-23:59 仍应显示「今天截止」，而非虚假的分钟数
+        val lateNight = LocalDateTime.of(2026, 12, 13, 23, 20)
+        val todayLateDateOnly = UcloudClient.evaluateDeadlineCountdown("2026-12-13", lateNight)
+        assertEquals("今天截止", todayLateDateOnly!!.label)
+        assertEquals(DeadlineUrgency.CRITICAL, todayLateDateOnly.urgency)
+
+        // 纯日期跨天按自然日显示 x天，不显示虚假小时数
+        val futureDateOnly = UcloudClient.evaluateDeadlineCountdown("2026-12-15", now)
+        assertEquals("2天", futureDateOnly!!.label)
+        assertEquals(DeadlineUrgency.SOON, futureDateOnly.urgency)
+
+        val relaxedDateOnly = UcloudClient.evaluateDeadlineCountdown("2026-12-19", now)
+        assertEquals("6天", relaxedDateOnly!!.label)
+        assertEquals(DeadlineUrgency.RELAXED, relaxedDateOnly.urgency)
+
         // 连续红 -> 橙 -> 黄 -> 绿渐变色校验（6 天及以上全绿）
         assertEquals(0xFFDC2626.toInt(), deadlineGradientRgb(-30L, isDark = false))
         assertEquals(0xFFDC2626.toInt(), deadlineGradientRgb(0L, isDark = false))
-        assertEquals(0xFFCA8A04.toInt(), deadlineGradientRgb(3L * 24 * 60, isDark = false))
-        assertEquals(0xFF059669.toInt(), deadlineGradientRgb(6L * 24 * 60, isDark = false))
-        assertEquals(0xFF059669.toInt(), deadlineGradientRgb(12L * 24 * 60, isDark = false))
+        assertEquals(0xFFA16207.toInt(), deadlineGradientRgb(3L * 24 * 60, isDark = false))
+        assertEquals(0xFF047857.toInt(), deadlineGradientRgb(6L * 24 * 60, isDark = false))
+        assertEquals(0xFF047857.toInt(), deadlineGradientRgb(12L * 24 * 60, isDark = false))
 
         assertEquals(0xFFF87171.toInt(), deadlineGradientRgb(0L, isDark = true))
         assertEquals(0xFF34D399.toInt(), deadlineGradientRgb(6L * 24 * 60, isDark = true))

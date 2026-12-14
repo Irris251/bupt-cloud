@@ -226,7 +226,8 @@ private fun ColumnScope.TodoListPanel(
                     done = done,
                     overdue = overdue,
                     onToggle = { vm.toggleLocalTodo(todo, today) },
-                    onClick = { onEdit(todo) }
+                    onClick = { onEdit(todo) },
+                    referenceDate = today
                 )
             }
         }
@@ -579,7 +580,8 @@ private fun ColumnScope.CalendarEventsPanel(
                 todo = todo,
                 done = TodoRecurrence.isDoneOnDate(todo, selectedDate),
                 overdue = false,
-                onToggle = { onToggleTodo(todo) }
+                onToggle = { onToggleTodo(todo) },
+                referenceDate = selectedDate
             )
         }
     }

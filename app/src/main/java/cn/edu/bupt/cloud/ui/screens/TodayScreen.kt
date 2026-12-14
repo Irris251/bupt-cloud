@@ -322,70 +322,12 @@ fun TodayScreen(state: AppUiState, vm: MainViewModel) {
             }
         } else {
             items(urgentUcloud, key = { "uc_${it.activityId}" }) { item ->
-                HairlineCard(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                UnsubmittedHomeworkCard(
+                    courseName = item.siteName,
+                    title = item.title,
+                    endTime = item.endTime,
                     onClick = { vm.openAssignmentDetail(item.activityId) }
-                ) {
-                    val hasEndTime = item.endTime.isNotBlank()
-                    val endPad = if (hasEndTime) 96.dp else 0.dp
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 64.dp)
-                    ) {
-                        if (item.siteName.isNotBlank()) {
-                            Text(
-                                text = item.siteName,
-                                fontSize = 11.sp,
-                                color = p.accent,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(end = endPad)
-                            )
-                        }
-                        Text(
-                            text = item.title,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.ink,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(
-                                    top = if (item.siteName.isNotBlank()) 12.dp else 0.dp,
-                                    bottom = 4.dp,
-                                    end = endPad
-                                )
-                        )
-                        if (hasEndTime) {
-                            val countdown = remember(item.endTime) {
-                                UcloudClient.evaluateDeadlineCountdown(item.endTime)
-                            }
-                            if (countdown != null) {
-                                val (fg, _) = p.deadlineGradientColors(countdown.minutesLeft)
-                                Text(
-                                    text = countdown.label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = fg,
-                                    style = TabularStyle,
-                                    modifier = Modifier.align(Alignment.CenterEnd)
-                                )
-                            }
-                            Text(
-                                text = item.endTime.take(16).removePrefix("${today.year}-"),
-                                fontSize = 10.5.sp,
-                                color = p.ink3,
-                                style = TabularStyle,
-                                modifier = Modifier.align(Alignment.BottomEnd)
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -495,20 +437,115 @@ private fun TodayCourseRow(course: CourseSlot, onFindEmptyAfter: () -> Unit) {
 }
 
 @Composable
+fun UnsubmittedHomeworkCard(
+    courseName: String,
+    title: String,
+    endTime: String,
+    onClick: () -> Unit
+) {
+    val p = LocalCloudPalette.current
+    val today = LocalDate.now()
+    HairlineCard(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (courseName.isNotBlank()) {
+                    Text(
+                        text = courseName,
+                        fontSize = 11.sp,
+                        color = p.accent,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (endTime.isNotBlank()) {
+                val countdown = UcloudClient.evaluateDeadlineCountdown(endTime)
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)
+                ) {
+                    if (countdown != null) {
+                        val (fg, _) = p.deadlineGradientColors(countdown.minutesLeft)
+                        Text(
+                            text = countdown.label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg,
+                            style = TabularStyle,
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = endTime.take(16).removePrefix("${today.year}-"),
+                        fontSize = 10.5.sp,
+                        color = p.ink3,
+                        style = TabularStyle,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun LocalTodoRow(
     todo: LocalTodo,
     done: Boolean,
     overdue: Boolean,
     onToggle: () -> Unit,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    referenceDate: LocalDate = LocalDate.now()
 ) {
     val p = LocalCloudPalette.current
     val context = LocalContext.current
     val view = LocalView.current
+    val today = LocalDate.now()
     val circleBg by animateColorAsState(
         targetValue = if (done) p.accent else p.surface,
         label = "todoBg"
     )
+    val deadlineStr = if (!done && referenceDate == today) {
+        when {
+            todo.repeatRule == RepeatRule.SINGLE && todo.dueDate.isNotBlank() ->
+                if (todo.dueTime.isNotBlank()) "${todo.dueDate} ${todo.dueTime}" else todo.dueDate
+            todo.repeatRule != RepeatRule.SINGLE && todo.dueTime.isNotBlank() &&
+                TodoRecurrence.isDueOnDate(todo, referenceDate) ->
+                "${referenceDate} ${todo.dueTime}"
+            else -> ""
+        }
+    } else {
+        ""
+    }
+    val countdown = if (deadlineStr.isNotBlank()) {
+        UcloudClient.evaluateDeadlineCountdown(deadlineStr)
+    } else {
+        null
+    }
+    val showRightDeadline = countdown != null
+
     HairlineCard(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
         onClick = onClick
@@ -552,11 +589,6 @@ fun LocalTodoRow(
                     color = if (done) p.ink3 else p.ink,
                     textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None
                 )
-                val showRightDeadline = !done && (
-                    (todo.repeatRule == RepeatRule.SINGLE && todo.dueDate.isNotBlank()) ||
-                        (todo.repeatRule != RepeatRule.SINGLE && todo.dueTime.isNotBlank() &&
-                            TodoRecurrence.isDueOnDate(todo, LocalDate.now()))
-                )
                 val metaParts = buildList {
                     add(todo.category)
                     if (todo.repeatRule.label != "单次") add(todo.repeatRule.label)
@@ -572,43 +604,28 @@ fun LocalTodoRow(
                     style = TabularStyle
                 )
             }
-            if (!done) {
-                val deadlineStr = remember(todo.dueDate, todo.dueTime, todo.repeatRule) {
-                    when {
-                        todo.repeatRule == RepeatRule.SINGLE && todo.dueDate.isNotBlank() ->
-                            if (todo.dueTime.isNotBlank()) "${todo.dueDate} ${todo.dueTime}" else todo.dueDate
-                        todo.repeatRule != RepeatRule.SINGLE && todo.dueTime.isNotBlank() &&
-                            TodoRecurrence.isDueOnDate(todo, LocalDate.now()) ->
-                            "${LocalDate.now()} ${todo.dueTime}"
-                        else -> ""
-                    }
-                }
-                val countdown = remember(deadlineStr) {
-                    if (deadlineStr.isNotBlank()) UcloudClient.evaluateDeadlineCountdown(deadlineStr) else null
-                }
-                if (countdown != null) {
-                    Spacer(Modifier.width(10.dp))
-                    val (fg, _) = p.deadlineGradientColors(countdown.minutesLeft)
-                    val currentYearPrefix = remember { "${LocalDate.now().year}-" }
-                    Column(
-                        modifier = Modifier.fillMaxHeight(),
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom)
-                    ) {
-                        Text(
-                            text = countdown.label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg,
-                            style = TabularStyle
-                        )
-                        Text(
-                            text = deadlineStr.removePrefix(currentYearPrefix),
-                            fontSize = 10.5.sp,
-                            color = if (overdue) p.danger else p.ink3,
-                            style = TabularStyle
-                        )
-                    }
+            if (countdown != null) {
+                Spacer(Modifier.width(10.dp))
+                val (fg, _) = p.deadlineGradientColors(countdown.minutesLeft)
+                val currentYearPrefix = "${today.year}-"
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom)
+                ) {
+                    Text(
+                        text = countdown.label,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = fg,
+                        style = TabularStyle
+                    )
+                    Text(
+                        text = deadlineStr.removePrefix(currentYearPrefix),
+                        fontSize = 10.5.sp,
+                        color = if (overdue) p.danger else p.ink3,
+                        style = TabularStyle
+                    )
                 }
             }
         }

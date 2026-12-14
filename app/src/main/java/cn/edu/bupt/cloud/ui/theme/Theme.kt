@@ -88,10 +88,10 @@ private const val GRADIENT_FULL_GREEN_MINUTES = 6.0 * 24.0 * 60.0 // 6 天及以
 
 private val DEADLINE_GRADIENT_LIGHT = listOf(
     0.00 to intArrayOf(0xDC, 0x26, 0x26), // <= 0h: 红色
-    0.25 to intArrayOf(0xEA, 0x58, 0x0C), // ~1.5d: 橙色
-    0.50 to intArrayOf(0xCA, 0x8A, 0x04), // ~3.0d: 琥珀黄
-    0.75 to intArrayOf(0x65, 0xA3, 0x0D), // ~4.5d: 黄绿
-    1.00 to intArrayOf(0x05, 0x96, 0x69)  // >= 6.0d: 翠绿
+    0.25 to intArrayOf(0xC2, 0x41, 0x0C), // ~1.5d: 深橙
+    0.50 to intArrayOf(0xA1, 0x62, 0x07), // ~3.0d: 深琥珀黄
+    0.75 to intArrayOf(0x4D, 0x7C, 0x0F), // ~4.5d: 深黄绿
+    1.00 to intArrayOf(0x04, 0x78, 0x57)  // >= 6.0d: 深翠绿
 )
 
 private val DEADLINE_GRADIENT_DARK = listOf(
