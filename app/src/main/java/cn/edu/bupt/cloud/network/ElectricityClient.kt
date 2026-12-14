@@ -298,7 +298,7 @@ object ElectricityClient {
         var matchedRoomId = ""
         var matchedRoomName = ""
 
-        val maxProbes = if (explicitFloor.isBlank()) minOf(orderedFloors.size, 6) else 1
+        val maxProbes = if (explicitFloor.isBlank()) orderedFloors.size else 1
         for (i in 0 until maxProbes) {
             val (fid, fname) = orderedFloors[i]
             val rooms = fetchShaheChildren(fid)
@@ -577,7 +577,7 @@ object ElectricityClient {
         var bestRoomName = ""
         var bestRoomNum = ""
 
-        val maxProbes = if (explicitFloor.isBlank()) minOf(floorsToTry.size, 6) else 1
+        val maxProbes = if (explicitFloor.isBlank()) floorsToTry.size else 1
         for (idx in 0 until maxProbes) {
             val (fname, fid) = floorsToTry[idx]
             val roomsRaw = postXituchengApi(
@@ -709,7 +709,7 @@ object ElectricityClient {
     internal fun inferFloorName(roomStr: String, candidateFloors: List<String>, areaId: Int): String? {
         val digitGroups = Regex("""\d+""").findAll(roomStr).map { it.value }.toList()
         if (digitGroups.isEmpty()) return candidateFloors.firstOrNull()
-        val roomDigits = digitGroups.last()
+        val roomDigits = digitGroups.firstOrNull { it.length >= 3 } ?: digitGroups.last()
         val floorNum = if (roomDigits.length >= 3) {
             roomDigits.dropLast(2)
         } else {

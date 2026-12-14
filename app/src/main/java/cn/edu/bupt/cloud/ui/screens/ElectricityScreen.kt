@@ -51,12 +51,12 @@ import cn.edu.bupt.cloud.ui.components.rememberWebViewController
 import cn.edu.bupt.cloud.ui.theme.LocalCloudPalette
 import cn.edu.bupt.cloud.ui.theme.TabularStyle
 
-private data class DormZoneGroup(
+internal data class DormZoneGroup(
     val label: String,
     val buildings: List<DormBuilding>
 )
 
-private fun dormZoneGroupsForArea(areaId: Int): List<DormZoneGroup> {
+internal fun dormZoneGroupsForArea(areaId: Int): List<DormZoneGroup> {
     val all = ElectricityClient.buildingsForArea(areaId)
     return if (areaId == 2) {
         listOf(
@@ -236,12 +236,12 @@ fun ElectricityScreen(
     }
     val isBound = state.elecRoom.isNotBlank()
 
-    // 每次进入页面时，只要已绑定宿舍，默认自动查询最新电费
-    LaunchedEffect(Unit) {
+    // 进入页面或登录态更新时，只要已绑定宿舍，默认自动查询最新电费（内置短时间节流）
+    LaunchedEffect(state.ucloudSession.username, state.ucloudSession.password) {
         val canAutoQuery = state.elecRoom.isNotBlank() &&
             (state.elecAreaId == 2 || state.ucloudSession.username.isNotBlank())
         if (canAutoQuery && !state.loadingElec) {
-            vm.queryElectricity()
+            vm.queryElectricity(force = false)
         }
     }
 
@@ -276,7 +276,7 @@ fun ElectricityScreen(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = if (isShahe) "我的宿舍 · 沙河校区" else "我的宿舍 · 西土城校区",
+                                text = if (isShahe) "我的宿舍（沙河校区）" else "我的宿舍（西土城校区）",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = p.accent
@@ -326,6 +326,16 @@ fun ElectricityScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("去绑定宿舍")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            Haptics.light(context, view)
+                            showRechargeWeb = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("打开官方电费网页端")
                     }
                 }
             }
@@ -494,18 +504,48 @@ fun ElectricityScreen(
 
             if (state.elecError.isNotBlank()) {
                 val needsSettings = !isShahe && state.ucloudSession.username.isBlank()
-                EmptyNoteCard(
-                    title = "电费查询未完成",
-                    subtitle = state.elecError,
-                    actionLabel = if (needsSettings) "去设置登录" else "打开官方网页端",
-                    onAction = {
+                HairlineCard {
+                    Text("电费查询未完成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Spacer(Modifier.height(4.dp))
+                    Text(state.elecError, fontSize = 12.sp, color = p.ink3)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         if (needsSettings) {
-                            vm.setShowSettings(true)
+                            Button(
+                                onClick = {
+                                    Haptics.medium(context, view)
+                                    vm.setShowSettings(true)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("去设置登录")
+                            }
                         } else {
-                            showRechargeWeb = true
+                            Button(
+                                onClick = {
+                                    Haptics.medium(context, view)
+                                    vm.queryElectricity(force = true)
+                                },
+                                enabled = !state.loadingElec,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (state.loadingElec) "查询中…" else "重新查询")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                Haptics.light(context, view)
+                                showRechargeWeb = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("打开官方网页端")
                         }
                     }
-                )
+                }
             }
         }
     }
@@ -551,17 +591,27 @@ private fun DormBindDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(p.surface)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(p.surface)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -717,6 +767,7 @@ private fun DormBindDialog(
                 ) {
                     Text("绑定并查询")
                 }
+            }
             }
         }
     }

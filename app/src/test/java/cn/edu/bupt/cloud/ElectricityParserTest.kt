@@ -118,6 +118,9 @@ class ElectricityParserTest {
 
         val yx5 = ElectricityClient.findBuilding("001000001003001", 2)
         assertEquals("10层", ElectricityClient.inferFloorName("1001", yx5.defaultFloors, 2))
+        assertEquals("7层", ElectricityClient.inferFloorName("708-1", yx5.defaultFloors, 2))
+        assertEquals("10层", ElectricityClient.inferFloorName("1001-2", yx5.defaultFloors, 2))
+        assertEquals("2层", ElectricityClient.inferFloorName("D2-203", yb5.defaultFloors, 2))
 
         assertEquals("2", ElectricityClient.normalizeFloorKey("2层"))
         assertEquals("2", ElectricityClient.normalizeFloorKey("二层"))
@@ -126,6 +129,17 @@ class ElectricityParserTest {
 
         val xue1 = ElectricityClient.findBuilding("学一楼", 1)
         assertEquals("3", ElectricityClient.inferFloorName("308", xue1.defaultFloors, 1))
+    }
+
+    @Test
+    fun dormZoneGroupsCoverAllBuildingsWithoutLossOrDuplication() {
+        for (areaId in listOf(1, 2)) {
+            val allBuildings = ElectricityClient.buildingsForArea(areaId)
+            val groups = cn.edu.bupt.cloud.ui.screens.dormZoneGroupsForArea(areaId)
+            val groupedIds = groups.flatMap { it.buildings }.map { it.id }
+            assertEquals(allBuildings.size, groupedIds.size)
+            assertEquals(allBuildings.map { it.id }.toSet(), groupedIds.toSet())
+        }
     }
 
     @Test
