@@ -179,7 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 ElectricityClient.findBuilding(rawSavedBuilding, elecAreaId).id
             }
-            val savedElecFloor = db.getMeta("elec_floor")
+            val savedElecFloor = ""
             val savedElecRoom = db.getMeta("elec_room")
             val savedElecInfo = decodeElectricityInfo(db.getMeta("elec_last_info"))
             val savedScoreReport = db.loadScoreReportCache()
@@ -899,65 +899,129 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ===================== Dormitory Electricity =====================
 
-    fun updateDormSelection(areaId: Int, buildingId: String, floor: String, room: String) {
+    private var elecJob: kotlinx.coroutines.Job? = null
+    private var lastElecSuccessAtMs: Long = 0L
+    private var lastElecSuccessKey: String = ""
+
+    fun bindDormAndQuery(areaId: Int, buildingId: String, room: String) {
+        val cleanRoom = room.trim()
+        val prev = _state.value
+        val changed = prev.elecAreaId != areaId ||
+            prev.elecBuildingId != buildingId ||
+            prev.elecRoom.trim() != cleanRoom
+        elecJob?.cancel()
+        if (changed) {
+            lastElecSuccessAtMs = 0L
+            lastElecSuccessKey = ""
+        }
         _state.update {
             it.copy(
                 elecAreaId = areaId,
                 elecBuildingId = buildingId,
-                elecFloor = floor,
-                elecRoom = room,
+                elecFloor = "",
+                elecRoom = cleanRoom,
+                elecInfo = if (changed) null else it.elecInfo,
+                loadingElec = false,
                 elecError = ""
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            db.setMeta("elec_area_id", areaId.toString())
-            db.setMeta("elec_building_id", buildingId)
-            db.setMeta("elec_floor", floor)
-            db.setMeta("elec_room", room)
+        if (cleanRoom.isNotEmpty()) {
+            queryElectricity(force = true, clearCacheBeforeFetch = changed)
+        } else {
+            elecJob = viewModelScope.launch(Dispatchers.IO) {
+                db.setMeta("elec_area_id", areaId.toString())
+                db.setMeta("elec_building_id", buildingId)
+                db.setMeta("elec_floor", "")
+                db.setMeta("elec_room", cleanRoom)
+                if (changed) {
+                    db.setMeta("elec_last_info", "")
+                }
+            }
         }
     }
 
-    fun queryElectricity() {
+    fun queryElectricity(force: Boolean = true, clearCacheBeforeFetch: Boolean = false) {
         val st = _state.value
+        val reqAreaId = st.elecAreaId
+        val building = ElectricityClient.findBuilding(st.elecBuildingId, reqAreaId)
+        val room = st.elecRoom.trim()
+        val requestKey = "$reqAreaId|${building.id}|$room"
+
+        if (!force && st.elecInfo != null &&
+            requestKey == lastElecSuccessKey &&
+            (System.currentTimeMillis() - lastElecSuccessAtMs) < 120_000L
+        ) {
+            return
+        }
+
         val u = st.ucloudSession.username.trim()
         val p = st.ucloudSession.password
-        if (st.elecAreaId == 1 && (u.isEmpty() || p.isEmpty())) {
+        if (reqAreaId == 1 && (u.isEmpty() || p.isEmpty())) {
+            elecJob?.cancel()
+            elecJob = viewModelScope.launch(Dispatchers.IO) {
+                db.setMeta("elec_area_id", reqAreaId.toString())
+                db.setMeta("elec_building_id", building.id)
+                db.setMeta("elec_floor", "")
+                db.setMeta("elec_room", room)
+                if (clearCacheBeforeFetch) {
+                    db.setMeta("elec_last_info", "")
+                }
+            }
             _state.update {
                 it.copy(loadingElec = false, elecError = "查询西土城校区电费需先在设置中登录统一身份认证账号")
             }
             return
         }
-        val room = st.elecRoom.trim()
         if (room.isEmpty()) {
-            _state.update { it.copy(elecError = "请输入宿舍房间号（如 203 / 512）") }
+            _state.update { it.copy(loadingElec = false, elecError = "请输入宿舍房间号（如 203 / 512）") }
             return
         }
-        val building = ElectricityClient.findBuilding(st.elecBuildingId, st.elecAreaId)
-        viewModelScope.launch {
+
+        elecJob?.cancel()
+        elecJob = viewModelScope.launch {
             _state.update { it.copy(loadingElec = true, elecError = "") }
             try {
                 val info = withContext(Dispatchers.IO) {
-                    db.setMeta("elec_area_id", st.elecAreaId.toString())
+                    db.setMeta("elec_area_id", reqAreaId.toString())
                     db.setMeta("elec_building_id", building.id)
-                    db.setMeta("elec_floor", st.elecFloor)
+                    db.setMeta("elec_floor", "")
                     db.setMeta("elec_room", room)
-                    val fetched = ElectricityClient.queryElectricity(u, p, building, room, st.elecFloor)
-                    db.setMeta("elec_last_info", encodeElectricityInfo(fetched))
+                    if (clearCacheBeforeFetch) {
+                        db.setMeta("elec_last_info", "")
+                    }
+                    val fetched = ElectricityClient.queryElectricity(u, p, building, room, "")
+                    val cur = _state.value
+                    val curBuildingId = ElectricityClient.findBuilding(cur.elecBuildingId, cur.elecAreaId).id
+                    if (cur.elecAreaId == reqAreaId && curBuildingId == building.id && cur.elecRoom.trim() == room) {
+                        db.setMeta("elec_last_info", encodeElectricityInfo(fetched))
+                    }
                     fetched
                 }
-                _state.update {
-                    it.copy(
-                        loadingElec = false,
-                        elecInfo = info,
-                        elecError = ""
-                    )
+                val cur = _state.value
+                val curBuildingId = ElectricityClient.findBuilding(cur.elecBuildingId, cur.elecAreaId).id
+                if (cur.elecAreaId == reqAreaId && curBuildingId == building.id && cur.elecRoom.trim() == room) {
+                    lastElecSuccessAtMs = System.currentTimeMillis()
+                    lastElecSuccessKey = requestKey
+                    _state.update {
+                        it.copy(
+                            loadingElec = false,
+                            elecInfo = info,
+                            elecError = ""
+                        )
+                    }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Throwable) {
-                _state.update {
-                    it.copy(
-                        loadingElec = false,
-                        elecError = e.message ?: "电费查询失败，请检查网络或宿舍信息"
-                    )
+                val cur = _state.value
+                val curBuildingId = ElectricityClient.findBuilding(cur.elecBuildingId, cur.elecAreaId).id
+                if (cur.elecAreaId == reqAreaId && curBuildingId == building.id && cur.elecRoom.trim() == room) {
+                    _state.update {
+                        it.copy(
+                            loadingElec = false,
+                            elecError = e.message ?: "电费查询失败，请检查网络或宿舍信息"
+                        )
+                    }
                 }
             }
         }
